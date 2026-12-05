@@ -50,9 +50,18 @@ Expected (Routopsy reports the speaker, its ASN and router-id from the OPEN):
 [+]Detected an unauthenticated BGP speaker 10.20.20.1 (AS 65000, router-id 10.20.20.1)
 ```
 
-> BGP OPENs are only sent when a session is (re)established. If the scan sees
-> nothing, bounce a peer to force a fresh OPEN:
-> `sudo docker exec clab-routopsybgp-r1 vtysh -c "clear ip bgp *"` then re-scan.
+> **Timing matters for BGP.** Routopsy's scanner does a fixed
+> `sniff(count=N)` and blocks until it has captured N packets. That works well
+> for OSPF (continuous multicast hellos) but BGP is quiet once peers are up — a
+> BGP OPEN only crosses the wire when a session (re)establishes. So the OPEN has
+> to happen *during* the sniff. The reliable recipe:
+>
+> 1. In one terminal, start the scan with a **low** `--count` (e.g. `--count 4`).
+> 2. In a second terminal, immediately bounce a peer to emit a fresh OPEN:
+>    `sudo docker exec clab-routopsybgp-r1 vtysh -c "clear ip bgp *"`
+>
+> Raising `--count` on a quiet segment does *not* help — it just blocks longer.
+> (A time-boxed sniff would remove this quirk; see the toolkit's open items.)
 
 ## 3. Attack — inject a route
 
@@ -89,5 +98,11 @@ cd ../playground/containerlab/bgp && ./destroy.sh
   reflector client): Routopsy defaults its local ASN to the victim's. For an
   eBGP target, edit `router bgp` in the generated `/tmp/config/<target>_bgpd.conf`
   to the ASN the victim expects from its peer.
-- eBGP/iBGP both require the victim to accept the attacker as a neighbour — here
-  the lab routers are configured to peer on the segment.
+- eBGP/iBGP both require the victim to accept the attacker as a neighbour. This
+  lab's routers carry a permissive `bgp listen range 10.20.20.0/24` (dynamic
+  neighbours) — itself the misconfiguration — so the weaponised router can peer
+  straight in. On a real target you would instead take over a configured peer's
+  address.
+- When forcing OPENs with `clear ip bgp *` (see step 2), bounce a peer you are
+  **not** targeting (e.g. flap r1 while attacking r2). Bouncing the target tears
+  down the attacker's own session too, so the injected prefix never settles.
