@@ -14,6 +14,7 @@ from state import vulnerable_ospf_packets
 from state import vulnerable_rip_packets
 from state import vulnerable_vrrp_packets
 from state import vulnerable_bgp_packets
+from state import vulnerable_isis_packets
 from utility import protocols
 
 from protocols import hsrp
@@ -28,6 +29,8 @@ from protocols import rip
 from protocols.rip_packet import RIP_PACKET
 from protocols import bgp
 from protocols.bgp_packet import BGP_PACKET
+from protocols import isis
+from protocols.isis_packet import ISIS_PACKET
 
 import colorama
 from colorama import Fore, Back, Style
@@ -94,6 +97,14 @@ def parent_start(packet):
                 if not check_if_unique(vulnerable_bgp_packet, vulnerable_bgp_packets):
                     vulnerable_bgp_packets.append(vulnerable_bgp_packet)
 
+        if (packet.haslayer(isis.ISIS_L1_LAN_Hello) or packet.haslayer(isis.ISIS_L2_LAN_Hello)) and 'isis' in user_var.protocol:
+            if isis.detect_if_vulnerable(packet):
+                vulnerable_isis_packet = ISIS_PACKET()
+                vulnerable_isis_packet.set_data(*isis.get_packet_data(packet), True)
+
+                if not check_if_unique(vulnerable_isis_packet, vulnerable_isis_packets):
+                    vulnerable_isis_packets.append(vulnerable_isis_packet)
+
     detect_vulnerable_network_protocols(packet)
 
 def start_scan():
@@ -134,5 +145,9 @@ def start_scan():
     for v_packet in vulnerable_bgp_packets:
         vulnerable = True
         print(Fore.CYAN + Style.BRIGHT + '[+]Detected an unauthenticated BGP speaker {} (AS {}, router-id {})'.format(v_packet.source_ip, v_packet.local_as, v_packet.bgp_id))
+
+    for v_packet in vulnerable_isis_packets:
+        vulnerable = True
+        print(Fore.CYAN + Style.BRIGHT + '[+]Detected a vulnerable IS-IS configuration for {} (system-id {}, L{}, area {})'.format(v_packet.source_ip, v_packet.system_id, v_packet.level, v_packet.area))
 
     return vulnerable

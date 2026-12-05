@@ -9,6 +9,7 @@ from state import vulnerable_ospf_packets
 from state import vulnerable_rip_packets
 from state import vulnerable_vrrp_packets
 from state import vulnerable_bgp_packets
+from state import vulnerable_isis_packets
 
 import time
 
@@ -90,6 +91,7 @@ def build_and_run_container():
     eigrp_vulnerable = False
     rip_vulnerable = False
     bgp_vulnerable = False
+    isis_vulnerable = False
 
     for v_packet in vulnerable_eigrp_packets:
         eigrp_vulnerable = True
@@ -102,6 +104,9 @@ def build_and_run_container():
 
     for v_packet in vulnerable_bgp_packets:
         bgp_vulnerable = True
+
+    for v_packet in vulnerable_isis_packets:
+        isis_vulnerable = True
 
     volumes = {'{}/daemons'.format(user_var.path):{'bind': '/etc/frr/daemons', 'mode': 'rw'}}
 
@@ -120,6 +125,10 @@ def build_and_run_container():
     if bgp_vulnerable and 'bgp' in user_var.protocol:
         bgp_volume = {'{}/{}_bgpd.conf'.format(user_var.path, user_var.target):{'bind': '/etc/frr/bgpd.conf', 'mode': 'rw'}}
         volumes.update(bgp_volume)
+
+    if isis_vulnerable and 'isis' in user_var.protocol:
+        isis_volume = {'{}/{}_isisd.conf'.format(user_var.path, user_var.target):{'bind': '/etc/frr/isisd.conf', 'mode': 'rw'}}
+        volumes.update(isis_volume)
 
     if user_var.inject or user_var.redirect:
         volumes.update({'{}/{}_staticd.conf'.format(user_var.path, user_var.target):{'bind': '/etc/frr/staticd.conf', 'mode': 'rw'}})
