@@ -3,3 +3,32 @@
 Routopsy is a toolkit built to attack often overlooked networking protocols. Routopsy currently supports attacks against Dynamic Routing Protocols (DRP) and First-Hop Redundancy Protocols (FHRP). Most of the attacks currently implemented make use of a weaponised 'virtual router' as opposed to implementing protocols from scratch. The tooling is not limited to the virtual routers, and allows for further attacks to be implemented in python3 or by adding additional containers.
 
 For further information regarding the usage and such, refer to the Wiki @ https://github.com/sensepost/routopsy/wiki
+
+## Repository layout
+
+| Path | What it is |
+|------|------------|
+| [`routopsy-toolkit/`](routopsy-toolkit) | The main tool — scanner + weaponised virtual router. See its [README](routopsy-toolkit/README.md). |
+| [`playground/`](playground) | Deliberately vulnerable DRP/FHRP labs to practise against. See its [README](playground/README.md). |
+| [`bgp_inject/`](bgp_inject) | C tooling to inject BGP routes on Kubernetes nodes running Calico. |
+
+## Quick start
+
+Routopsy must run on **Linux as root** with a running **Docker** daemon.
+
+```bash
+# system build/runtime deps (Debian/Ubuntu/Kali)
+sudo apt install -y python3 python3-venv gcc python3-dev iptables docker.io
+
+cd routopsy-toolkit
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+
+sudo .venv/bin/python main.py --interface <iface> --protocol ospf --scan
+```
+
+See [`routopsy-toolkit/README.md`](routopsy-toolkit/README.md) for the full
+command reference and [`playground/README.md`](playground/README.md) for a safe
+lab to try it against.
+
+> Only use Routopsy against networks you are authorised to test.

@@ -1,0 +1,105 @@
+# routopsy-toolkit
+
+The core of Routopsy. It sniffs for vulnerable Dynamic Routing Protocol (DRP)
+and First-Hop Redundancy Protocol (FHRP) traffic, then deploys a weaponised
+"virtual router" (an [FRRouting](https://frrouting.org/) container) to inject
+routes or hijack the first hop and redirect victim traffic through the attacker.
+
+## Supported protocols
+
+| Class | Protocols |
+|-------|-----------|
+| DRP   | OSPFv2, EIGRP, RIP |
+| FHRP  | HSRP (v1 & v2), VRRP |
+
+## Requirements
+
+Routopsy drives the Linux routing stack and `iptables` directly and deploys its
+virtual routers as Docker containers, so it **must run on Linux as root**, with a
+working Docker daemon. macOS/WSL can install the Python deps but cannot run the
+attacks (no `libiptc`, no host networking).
+
+- Linux, run as `root`
+- Docker (daemon running; the user running Routopsy must reach the socket)
+- Python 3.8+ (verified on 3.12 and 3.14)
+
+Two of the Python dependencies (`netifaces`, `python-iptables`) are C
+extensions with no prebuilt wheels, so a build toolchain plus the `iptables`
+runtime is needed.
+
+### Debian / Ubuntu / Kali
+
+```bash
+sudo apt update
+sudo apt install -y python3 python3-pip python3-venv gcc python3-dev iptables docker.io
+```
+
+## Install
+
+```bash
+cd routopsy-toolkit
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+Dependencies are pinned in [`requirements.txt`](requirements.txt) to versions
+verified to install and import on current Python (netifaces 0.11.0,
+scapy 2.8.0, netaddr 1.3.0, docker 7.2.0, python-iptables 1.2.0,
+pyroute2 0.9.7, colorama 0.4.6).
+
+## Usage
+
+Run as root (route/iptables manipulation and raw sockets require it):
+
+```bash
+sudo .venv/bin/python main.py --interface <iface> [options]
+```
+
+| Flag | Description |
+|------|-------------|
+| `--interface <iface>` | **Required.** Interface the attack is launched from. |
+| `--scan` | Sniff for vulnerable routing/FHRP traffic and report targets. |
+| `--attack` | Launch the attack against discovered targets. |
+| `--protocol {ospf,eigrp,rip,vrrp,hsrp} [...]` | Restrict scan/attack to these protocols. |
+| `--target <id>` | Device with a vulnerable config to attack (from the scan). |
+| `--inject <cidr> [...]` | Advertise/inject these networks (e.g. `10.20.30.0/24`, `1.1.1.1/32`). |
+| `--redirect <cidr> [...]` | Redirect this victim traffic to the attacker. |
+| `--inject-local <cidr> [...]` | Inject routes, keeping traffic forwarding locally. |
+| `--redirect-local <cidr> [...]` | Redirect traffic, keeping local forwarding. |
+| `--count <n>` | Number of packets to capture while scanning (default 1). |
+| `--attack-count <n>` | HSRP attack duration in packets (default 100). |
+| `--password <pass>` | Password for protocols using crypto/plaintext auth. |
+| `--path <dir>` | Where generated router configs are read/written (default `/tmp/config`). |
+| `--clean` | Tear down containers, iptables rules and blackhole routes. |
+
+Passing any of `--inject`, `--redirect`, `--inject-local` or `--redirect-local`
+implies `--scan --attack`.
+
+### Example
+
+```bash
+# Scan for vulnerable OSPF speakers on eth0
+sudo .venv/bin/python main.py --interface eth0 --protocol ospf --scan
+
+# Inject a route for 10.0.0.0/8 via a weaponised OSPF router
+sudo .venv/bin/python main.py --interface eth0 --protocol ospf --inject 10.0.0.0/8
+
+# Clean up afterwards
+sudo .venv/bin/python main.py --interface eth0 --clean
+```
+
+## Practice lab
+
+The [`../playground`](../playground) directory ships vulnerable DRP and FHRP
+networks you can stand up with Docker Compose to exercise Routopsy safely. See
+the playground README for details.
+
+## Notes
+
+- The virtual-router image is pinned in one place, `FRR_IMAGE` in
+  [`docker_wrapper.py`](docker_wrapper.py) — bump it there.
+- Only run Routopsy against networks you are authorised to test.
+
+For protocol background and walkthroughs, see the project Wiki:
+<https://github.com/sensepost/routopsy/wiki>
