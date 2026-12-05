@@ -1,0 +1,9 @@
+# Routopsy RIP practice lab (containerlab). One FRR router speaking
+# unauthenticated RIPv2 on host bridge clabrip; Routopsy sniffs it from the host.
+name: routopsyrip
+topology:
+  nodes:
+    r1: {kind: frr, image: quay.io/frrouting/frr:containerlab-10.7.1, daemons: [ripd], startup-config: r1/frr.conf}
+    clabrip: {kind: bridge}
+  links:
+    - endpoints: ["r1:eth1", "clabrip:eth1"]

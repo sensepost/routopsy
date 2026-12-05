@@ -10,9 +10,17 @@ position an attacker has on a real LAN.
 | Lab | Protocol | What it stands up |
 |-----|----------|-------------------|
 | [`ospf/`](ospf) | OSPFv2 | One FRR router speaking unauthenticated OSPF. |
+| [`rip/`](rip)   | RIPv2 | One FRR router speaking unauthenticated RIPv2 (fast timers). |
+| [`eigrp/`](eigrp) | EIGRP | One FRR router speaking unauthenticated EIGRP (AS 100). |
+| [`isis/`](isis) | IS-IS | One FRR router speaking unauthenticated IS-IS (level-2). |
 | [`bgp/`](bgp)  | BGP | Two FRR routers peering over unauthenticated iBGP (AS 65000). |
 
 Each lab has a `WALKTHROUGH.md` with the full attack, step by step.
+
+**FHRP (VRRP/HSRP)** isn't rebuilt here — it maps naturally to the keepalived
+setup in the Docker Compose lab under [`../FHRP`](../FHRP), which already stands
+up a vulnerable VRRP master/backup pair. containerlab here focuses on the
+dynamic routing protocols, where its topology model adds the most.
 
 ## Requirements
 
@@ -54,6 +62,6 @@ inspect them with `sudo docker exec <name> vtysh -c "<command>"` or
 
 ## Adding more protocols
 
-RIP, EIGRP and VRRP follow the same pattern: an FRR node with the matching
+Every DRP lab here follows one pattern: an FRR node with the matching
 `daemons:` entry and a `startup-config`, linked to a `bridge` node that the host
-sniffs. Copy the `ospf/` lab and swap the daemon and config.
+sniffs. To add another, copy the `ospf/` lab and swap the daemon and config.
