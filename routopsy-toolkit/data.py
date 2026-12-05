@@ -2,6 +2,7 @@ class Data:
     def __init__(self):
         self.interface = None
         self.count = None
+        self.scan_timeout = None
         self.inject = None
         self.ipaddress = None
         self.scan = None

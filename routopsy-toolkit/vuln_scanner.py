@@ -100,7 +100,13 @@ def start_scan():
 
     vulnerable = False
 
-    sniff(iface=user_var.interface, prn=parent_start, store=0, count=user_var.count)
+    # count=0 means "no packet-count limit" to scapy; combined with timeout the
+    # scan runs for a fixed window instead of blocking until count packets
+    # arrive. This matters for quiet unicast protocols like BGP, where a fixed
+    # count can block indefinitely waiting for a packet that only crosses the
+    # wire on session (re)establishment.
+    sniff(iface=user_var.interface, prn=parent_start, store=0,
+          count=user_var.count, timeout=user_var.scan_timeout)
 
     for v_packet in vulnerable_eigrp_packets:
         vulnerable = True
