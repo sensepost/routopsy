@@ -1,0 +1,39 @@
+# Routopsy local-subnet intercept lab (containerlab) — for --inject-local / --redirect-local.
+#
+# A remote source S reaches a host H on the attacker's local subnet, routed by R1.
+# Routopsy runs on the host (on the clablocal bridge) and pulls ingress traffic
+# to H through itself. Two host bridges are used:
+#   clablocal  10.80.80.0/24  attacker=.254, R1=.1, H=.50
+#   clabremote 10.81.81.0/24  R1=.1, S=.50
+# R1 uses DEFAULT OSPF hellos: the -local attack builds a second adjacency over
+# docker0 using the victim's timers, which must match the attacker's default.
+name: routopsylocal
+
+topology:
+  nodes:
+    r1:
+      kind: frr
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [ospfd]
+      startup-config: r1/frr.conf
+    h:
+      kind: linux
+      image: praqma/network-multitool
+      exec:
+        - ip addr add 10.80.80.50/24 dev eth1
+        - ip link set eth1 up
+        - ip route replace default via 10.80.80.1
+    s:
+      kind: linux
+      image: praqma/network-multitool
+      exec:
+        - ip addr add 10.81.81.50/24 dev eth1
+        - ip link set eth1 up
+        - ip route replace default via 10.81.81.1
+    clablocal:  {kind: bridge}
+    clabremote: {kind: bridge}
+  links:
+    - endpoints: ["r1:eth1", "clablocal:loc_r1"]
+    - endpoints: ["h:eth1",  "clablocal:loc_h"]
+    - endpoints: ["r1:eth2", "clabremote:rem_r1"]
+    - endpoints: ["s:eth1",  "clabremote:rem_s"]

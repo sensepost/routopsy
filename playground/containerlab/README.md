@@ -14,6 +14,7 @@ position an attacker has on a real LAN.
 | [`eigrp/`](eigrp) | EIGRP | One FRR router speaking unauthenticated EIGRP (AS 100). |
 | [`isis/`](isis) | IS-IS | One FRR router speaking unauthenticated IS-IS (level-2). |
 | [`bgp/`](bgp)  | BGP | Two FRR routers peering over unauthenticated iBGP (AS 65000). |
+| [`local/`](local) | OSPF (`-local`) | Multi-subnet lab for `--inject-local` / `--redirect-local`: a remote source, a router, and a host on the attacker's subnet. |
 
 Each lab has a `WALKTHROUGH.md` with the full attack, step by step.
 
