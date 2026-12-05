@@ -1,5 +1,5 @@
 import netifaces
-import iptc
+import subprocess
 from pyroute2 import IPRoute
 import ipaddress
 import re
@@ -53,55 +53,55 @@ def get_data_from_layer_two_and_three(packet):
 
     return sourceMac, sourceIP, destinationMac, destinationIP
 
-def iptablesSNAT(action, user_var):
-    table = iptc.Table(iptc.Table.NAT)
-    chain = iptc.Chain(table, "POSTROUTING")
-    rule = iptc.Rule()
-    rule.out_interface = user_var.interface
-    rule.create_target("MASQUERADE")
+def _run_iptables(action, table, chain, rule_args):
+    """Add or remove one iptables rule via the system ``iptables`` binary.
 
-    if action == 'insert':
-        chain.insert_rule(rule)
-    else:
-        chain.delete_rule(rule)
+    Routopsy used to drive iptables through python-iptables (libiptc), which
+    only speaks to the legacy iptables backend. On nftables-based systems
+    (Debian 11+, RHEL 8+, modern Docker) the live rules and Docker's
+    DOCKER-USER chain live in the nft backend, so libiptc could not see them
+    and insertion failed with "No chain/target/match by that name". Shelling
+    out to ``iptables`` uses whichever backend the host selected (iptables-nft
+    via the alternatives system), so rules land where Docker and the kernel
+    actually look.
+
+    ``action`` is 'insert' to add (-I) and anything else ('del'/'remove') to
+    remove (-D). Removing a rule that is not present is treated as success so
+    --clean is idempotent.
+    """
+    flag = '-I' if action == 'insert' else '-D'
+    cmd = ['iptables']
+    if table:
+        cmd += ['-t', table]
+    cmd += [flag, chain] + rule_args
+
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    if result.returncode != 0:
+        if action != 'insert':
+            return
+        raise RuntimeError('iptables command failed: {}\n{}'.format(
+            ' '.join(cmd), result.stderr.strip()))
+
+
+def iptablesSNAT(action, user_var):
+    _run_iptables(action, 'nat', 'POSTROUTING',
+                  ['-o', user_var.interface, '-j', 'MASQUERADE'])
 
 
 def iptablesDNAT(action, user_var):
-    table = iptc.Table(iptc.Table.NAT)
-    chain = iptc.Chain(table, "PREROUTING")
-    rule = iptc.Rule()
-    match = iptc.Match(rule, "tcp")
-    match = iptc.Match(rule, "iprange")
-
-    # FIXME
+    our_ip = get_ip_address_from_interface(user_var.interface)
 
     for cidr in user_var.redirectaddresses:
+        network = ipaddress.ip_network(cidr, strict=False)
+        dst_range = '{}-{}'.format(network.network_address, network.broadcast_address)
+        _run_iptables(action, 'nat', 'PREROUTING',
+                      ['-m', 'iprange', '--dst-range', dst_range,
+                       '-j', 'DNAT', '--to-destination', our_ip])
 
-        redirectNetworks = ipaddress.ip_network(cidr)
-        match.dst_range = '{}-{}'.format(redirectNetworks.network_address, redirectNetworks.broadcast_address)
-
-        rule.add_match(match)
-        t = rule.create_target("DNAT")
-        t.to_destination = get_ip_address_from_interface(user_var.interface)
-
-        if action == 'insert':
-            chain.insert_rule(rule)
-        else:
-            chain.delete_rule(rule)
 
 def iptablesFILTER(action, user_var):
-    table = iptc.Table(iptc.Table.FILTER)
-    chain = iptc.Chain(table, "DOCKER-USER")
-    rule = iptc.Rule()
-    rule.out_interface = user_var.interface
-    rule.create_target("ACCEPT")
-    chain.insert_rule(rule)
-    chain.delete_rule(rule)
-
-    if action == 'insert':
-        chain.insert_rule(rule)
-    else:
-        chain.delete_rule(rule)
+    _run_iptables(action, 'filter', 'DOCKER-USER',
+                  ['-o', user_var.interface, '-j', 'ACCEPT'])
 
 
 def deleteRoutes(cidr):

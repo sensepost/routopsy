@@ -24,22 +24,26 @@ a compromised iBGP peer or route-reflector client); for an eBGP target, set the
 Routopsy drives the Linux routing stack and `iptables` directly and deploys its
 virtual routers as Docker containers, so it **must run on Linux as root**, with a
 working Docker daemon. macOS/WSL can install the Python deps but cannot run the
-attacks (no `libiptc`, no host networking).
+attacks (no Linux routing stack, `iptables`, or host networking).
 
 - Linux, run as `root`
+- the `iptables` binary (iptables-nft or iptables-legacy both work; Routopsy
+  shells out to it, so it follows the host's `update-alternatives` choice)
 - Docker (daemon running; the user running Routopsy must reach the socket)
 - Python 3.8+ (verified on 3.12 and 3.14)
 
-Two of the Python dependencies (`netifaces`, `python-iptables`) are C
-extensions with no prebuilt wheels, so a build toolchain plus the `iptables`
-runtime is needed.
+`netifaces` is a C extension with no prebuilt wheels, so a build toolchain is
+needed to install it.
 
 ### Debian / Ubuntu / Kali
 
 ```bash
 sudo apt update
-sudo apt install -y python3 python3-pip python3-venv gcc python3-dev iptables docker.io
+sudo apt install -y python3 python3-pip python3-venv gcc python3-dev iptables docker.io docker-cli
 ```
+
+> On Debian 13 (trixie) the `docker.io` package ships only the daemon — install
+> `docker-cli` as well for the `docker` client. Older releases bundle both.
 
 ## Install
 
@@ -52,8 +56,7 @@ pip install -r requirements.txt
 
 Dependencies are pinned in [`requirements.txt`](requirements.txt) to versions
 verified to install and import on current Python (netifaces 0.11.0,
-scapy 2.8.0, netaddr 1.3.0, docker 7.2.0, python-iptables 1.2.0,
-pyroute2 0.9.7, colorama 0.4.6).
+scapy 2.8.0, netaddr 1.3.0, docker 7.2.0, pyroute2 0.9.7, colorama 0.4.6).
 
 ## Usage
 
