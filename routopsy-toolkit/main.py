@@ -43,7 +43,7 @@ def main():
             pass
 
         if 'ospf' in user_var.protocol or 'rip' in user_var.protocol or 'eigrp' in user_var.protocol or 'bgp' in user_var.protocol or 'isis' in user_var.protocol:
-            if user_var.redirect:
+            if user_var.redirect or user_var.redirect_local:
                 utility.iptablesFILTER("del", user_var)
                 utility.iptablesDNAT("del", user_var)
                 utility.iptablesSNAT("del", user_var)
@@ -53,6 +53,9 @@ def main():
                 utility.iptablesFILTER("del", user_var)
                 utility.iptablesSNAT("del", user_var)
                 # utility.deleteRoutes(ipaddresses)
+
+            # restore host forwarding to its default (off)
+            utility.set_ipv4_forwarding(False)
 
             # FIXME THIS IS A BAD WAY TO DO IT
             # netwithcidr, gateway = utility.getMainTableIPV4Routes()
@@ -206,6 +209,10 @@ def main():
 
                 if user_var.attack:
                     print(Fore.YELLOW + Style.BRIGHT + "[-]Performing an attack.")
+
+                    # Intercepted traffic is forwarded on to its real
+                    # destination by the host kernel, so forwarding must be on.
+                    utility.set_ipv4_forwarding(True)
 
                     cidr, gateway = utility.getMainTableIPV4Routes()
                     # routing_table.set_network_with_cidr(cidr)
