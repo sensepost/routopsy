@@ -284,7 +284,8 @@ if __name__== "__main__":
     parser = argparse.ArgumentParser(usage=ascii_art)
 
     parser.add_argument('--interface', required=True, help='Specify the interface from which the attack will be performed.')
-    parser.add_argument('--count', required=False, help='Specify the number of packets to capture.', default=1)
+    parser.add_argument('--count', required=False, help='Number of packets to capture during a scan (default 1, or unlimited when --scan-timeout is set).', default=None)
+    parser.add_argument('--scan-timeout', required=False, type=int, default=None, help='Stop the scan after this many seconds even if --count packets have not arrived. Recommended for quiet protocols like BGP, e.g. --scan-timeout 20.')
     parser.add_argument('--attack-count', required=False, help='Specify the duration of a HSRP attack in number of packets to capture.', default=100)
     parser.add_argument('--inject', required=False, action='append', help='Specify an IP address to route. Example: 10.20.30.4/24 or 1.1.1.1/32',  nargs='+')
     # FIXME
@@ -395,7 +396,18 @@ if __name__== "__main__":
         for protocol in args.protocol:
             protocols.append(protocol)
 
+    # Effective scan packet count: an explicit --count always wins; otherwise
+    # capture without a count limit (0) when --scan-timeout bounds the window,
+    # else fall back to the historical default of 1 packet.
+    if args.count is not None:
+        scan_count = int(args.count)
+    elif args.scan_timeout is not None:
+        scan_count = 0
+    else:
+        scan_count = 1
+
     if validate:
-        user_var.set_data(args.interface, int(args.count), inject_ips, inject_ip_addresses, args.scan, args.attack, protocols, args.path, args.target, redirect_ips, redirect_ip_addresses, args.clean, int(args.attack_count), inject_local_ips, inject_local_ip_addresses, redirect_local_ips, redirect_local_ip_addresses, args.password)
+        user_var.set_data(args.interface, scan_count, inject_ips, inject_ip_addresses, args.scan, args.attack, protocols, args.path, args.target, redirect_ips, redirect_ip_addresses, args.clean, int(args.attack_count), inject_local_ips, inject_local_ip_addresses, redirect_local_ips, redirect_local_ip_addresses, args.password)
+        user_var.scan_timeout = args.scan_timeout
         main()
 

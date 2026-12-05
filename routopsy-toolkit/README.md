@@ -77,7 +77,8 @@ sudo .venv/bin/python main.py --interface <iface> [options]
 | `--redirect <cidr> [...]` | Redirect this victim traffic to the attacker. |
 | `--inject-local <cidr> [...]` | Inject routes, keeping traffic forwarding locally. |
 | `--redirect-local <cidr> [...]` | Redirect traffic, keeping local forwarding. |
-| `--count <n>` | Number of packets to capture while scanning (default 1). |
+| `--count <n>` | Number of packets to capture while scanning (default 1, or unlimited when `--scan-timeout` is set). |
+| `--scan-timeout <s>` | Stop the scan after `<s>` seconds even if `--count` packets haven't arrived. Use this for quiet protocols like BGP, whose OPEN only appears on session (re)establishment — a fixed `--count` can otherwise block indefinitely. |
 | `--attack-count <n>` | HSRP attack duration in packets (default 100). |
 | `--password <pass>` | Password for protocols using crypto/plaintext auth. |
 | `--path <dir>` | Where generated router configs are read/written (default `/tmp/config`). |
