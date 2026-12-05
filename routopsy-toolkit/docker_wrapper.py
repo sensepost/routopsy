@@ -7,19 +7,44 @@ from state import vulnerable_hsrp_packets
 from state import vulnerable_ospf_packets
 from state import vulnerable_rip_packets
 from state import vulnerable_vrrp_packets
+from state import vulnerable_bgp_packets
 
 import time
-
-global client
-client = docker.from_env()
 
 import colorama
 from colorama import Fore, Back, Style
 colorama.init(autoreset=True)
 
+# Base image used for the weaponised virtual routers. Centralised here so the
+# version only needs bumping in one place.
+FRR_IMAGE = 'frrouting/frr:v8.4.1'
+
+_client = None
+
+
+def get_client():
+    """Lazily create the Docker client.
+
+    Connecting at import time meant every invocation (even ``--help``) needed a
+    running Docker daemon. Defer it so only the code paths that actually talk to
+    Docker require one, and fail with a clear message when it is unavailable.
+    """
+    global _client
+    if _client is None:
+        try:
+            _client = docker.from_env()
+            _client.ping()
+        except Exception as exc:
+            raise SystemExit(
+                Fore.RED + Style.BRIGHT
+                + '[!] Could not connect to the Docker daemon: {}\n'.format(exc)
+                + '    Routopsy needs Docker running to deploy its virtual routers.'
+            )
+    return _client
+
 
 def stop_and_remove_containers():
-    for container in client.containers.list(all=True):
+    for container in get_client().containers.list(all=True):
         if 'routopsy-frr' in container.name:
             container.stop()
             container.remove()
@@ -39,6 +64,7 @@ def build_and_run_container():
     ospf_vulnerable = False
     eigrp_vulnerable = False
     rip_vulnerable = False
+    bgp_vulnerable = False
 
     for v_packet in vulnerable_eigrp_packets:
         eigrp_vulnerable = True
@@ -48,6 +74,9 @@ def build_and_run_container():
 
     for v_packet in vulnerable_rip_packets:
         rip_vulnerable = True
+
+    for v_packet in vulnerable_bgp_packets:
+        bgp_vulnerable = True
 
     volumes = {'{}/daemons'.format(user_var.path):{'bind': '/etc/frr/daemons', 'mode': 'rw'}}
 
@@ -63,6 +92,10 @@ def build_and_run_container():
         rip_volume = {'{}/{}_ripd.conf'.format(user_var.path, user_var.target):{'bind': '/etc/frr/ripd.conf', 'mode': 'rw'}}
         volumes.update(rip_volume)
 
+    if bgp_vulnerable and 'bgp' in user_var.protocol:
+        bgp_volume = {'{}/{}_bgpd.conf'.format(user_var.path, user_var.target):{'bind': '/etc/frr/bgpd.conf', 'mode': 'rw'}}
+        volumes.update(bgp_volume)
+
     if user_var.inject or user_var.redirect:
         volumes.update({'{}/{}_staticd.conf'.format(user_var.path, user_var.target):{'bind': '/etc/frr/staticd.conf', 'mode': 'rw'}})
         volumes.update({'{}/{}_pbrd.conf'.format(user_var.path, user_var.target): {'bind': '/etc/frr/pbrd.conf', 'mode': 'rw'}})
@@ -70,15 +103,15 @@ def build_and_run_container():
     if user_var.inject_local or user_var.redirect_local:
         volumes.update({'{}/{}_zebra.conf'.format(user_var.path, user_var.target):{'bind': '/etc/frr/zebra.conf', 'mode': 'rw'}})
 
-    container = client.containers.run('frrouting/frr:v7.5.1', name=docker_name, cap_add=\
+    container = get_client().containers.run(FRR_IMAGE, name=docker_name, cap_add=\
     ['NET_ADMIN', 'NET_RAW', 'SYS_ADMIN'], detach=True, network='host',\
                           volumes=volumes)
     
-    if 'running' in client.containers.get(docker_name).status: 
+    if 'running' in get_client().containers.get(docker_name).status: 
         print(Fore.CYAN + Style.BRIGHT + '[+]Created and running container {}'.format(container.name))
     else:
         print('Created container {}, but something happened and it wont run.'.format(container.name))
-        print('Logs from Docker:\n{}'.format(client.containers.get(docker_name).logs))
+        print('Logs from Docker:\n{}'.format(get_client().containers.get(docker_name).logs))
 
 def build_and_run_peer_container():
 
@@ -99,14 +132,14 @@ def build_and_run_peer_container():
     if user_var.inject_local or user_var.redirect_local:
         volumes.update({'{}/{}_peer_staticd.conf'.format(user_var.path, user_var.target):{'bind': '/etc/frr/staticd.conf', 'mode': 'rw'}})
 
-    container = client.containers.run('frrouting/frr:v7.5.1', name=docker_name, cap_add=\
+    container = get_client().containers.run(FRR_IMAGE, name=docker_name, cap_add=\
     ['NET_ADMIN', 'NET_RAW', 'SYS_ADMIN'], detach=True, volumes=volumes)
     
-    if 'running' in client.containers.get(docker_name).status:
+    if 'running' in get_client().containers.get(docker_name).status:
         print(Fore.CYAN + Style.BRIGHT + '[+]Created and running container {}'.format(container.name))
     else:
         print('Created container {}, but something happened and it wont run.'.format(container.name))
-        print('Logs from Docker:\n{}'.format(client.containers.get(docker_name).logs))
+        print('Logs from Docker:\n{}'.format(get_client().containers.get(docker_name).logs))
 
 
 def build_and_run_container_vrrp():
@@ -119,13 +152,13 @@ def build_and_run_container_vrrp():
 
     if vrrp_vulnerable:
         volume = {'{}/{}_keepalived.conf'.format(user_var.path, user_var.target):{'bind': '/usr/local/etc/keepalived/keepalived.conf', 'mode': 'rw'}}
-        container = client.containers.run(vrrp.docker_image, name=vrrp.docker_container_name, cap_add=vrrp.docker_capabilities, detach=True, network='host',volumes=volume)
+        container = get_client().containers.run(vrrp.docker_image, name=vrrp.docker_container_name, cap_add=vrrp.docker_capabilities, detach=True, network='host',volumes=volume)
 
-        if 'running' in client.containers.get(vrrp.docker_container_name).status: 
+        if 'running' in get_client().containers.get(vrrp.docker_container_name).status: 
             print(Fore.CYAN + Style.BRIGHT + '[+]Created and running container {}'.format(container.name))
         else:
             print('Created container {}, but something happened and it wont run.'.format(container.name))
-            print('Logs from Docker:\n{}'.format(client.containers.get(vrrp.docker_container_name).logs))
+            print('Logs from Docker:\n{}'.format(get_client().containers.get(vrrp.docker_container_name).logs))
 
 
 def run_ettercap_container_once():
@@ -134,7 +167,7 @@ def run_ettercap_container_once():
     volumes = {'/tmp/': {'bind': '/stuff/', 'mode': 'rw'}}
     # volumes = {user_var.path: {'bind': '/stuff/', 'mode': 'rw'}}
 
-    container = client.containers.run('mrecco/ettercap', "-Tqr /stuff/ospf_auth.pcap",
+    container = get_client().containers.run('mrecco/ettercap', "-Tqr /stuff/ospf_auth.pcap",
                                       name=docker_name, cap_add=['NET_ADMIN', 'SYS_ADMIN'], detach=True,
                                       volumes=volumes)
 

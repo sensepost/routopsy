@@ -16,6 +16,7 @@ from state import vulnerable_hsrp_packets
 from state import vulnerable_ospf_packets
 from state import vulnerable_rip_packets
 from state import vulnerable_vrrp_packets
+from state import vulnerable_bgp_packets
 from state import routing_table
 
 from protocols import hsrp
@@ -23,6 +24,7 @@ from protocols import vrrp
 from protocols import ospf
 from protocols import eigrp
 from protocols import rip
+from protocols import bgp
 import utility
 
 import colorama
@@ -38,7 +40,7 @@ def main():
         if 'vrrp' in user_var.protocol:
             pass
 
-        if 'ospf' in user_var.protocol or 'rip' in user_var.protocol or 'eigrp' in user_var.protocol:
+        if 'ospf' in user_var.protocol or 'rip' in user_var.protocol or 'eigrp' in user_var.protocol or 'bgp' in user_var.protocol:
             if user_var.redirect:
                 utility.iptablesFILTER("del", user_var)
                 utility.iptablesDNAT("del", user_var)
@@ -78,7 +80,7 @@ def main():
     elif user_var.scan:
         print(Fore.YELLOW + Style.BRIGHT + '[-]Performing a scan on the following protocols: {}'.format(user_var.protocol))
         if vuln_scanner.start_scan():
-            if 'ospf' in user_var.protocol or 'rip' in user_var.protocol or 'eigrp' in user_var.protocol:
+            if 'ospf' in user_var.protocol or 'rip' in user_var.protocol or 'eigrp' in user_var.protocol or 'bgp' in user_var.protocol:
                 if not os.path.exists(user_var.path):
                     print(Fore.YELLOW + Style.BRIGHT + "[-]Provided path does not exist.")
                     try:
@@ -169,6 +171,20 @@ def main():
                         writer.close()
                     
                     print(Fore.CYAN + Style.BRIGHT + '[+]Created RIP configurations for {} in {}'.format(v_packet.source_ip, user_var.path))
+
+                for v_packet in vulnerable_bgp_packets:
+                    bgpd_config, staticd_config, pbrd_config = bgp.build_configurations(v_packet)
+                    writer = open('{}/{}_bgpd.conf'.format(user_var.path, v_packet.source_ip), 'w')
+                    writer.write(bgpd_config)
+                    writer.close()
+                    writer = open('{}/{}_staticd.conf'.format(user_var.path, v_packet.source_ip), 'w')
+                    writer.write(staticd_config)
+                    writer.close()
+                    writer = open('{}/{}_pbrd.conf'.format(user_var.path, v_packet.source_ip), 'w')
+                    writer.write(pbrd_config)
+                    writer.close()
+
+                    print(Fore.CYAN + Style.BRIGHT + '[+]Created BGP configurations for {} in {}'.format(v_packet.source_ip, user_var.path))
 
                 # FIXME these user_var things
 

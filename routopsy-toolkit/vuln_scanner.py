@@ -13,6 +13,7 @@ from state import vulnerable_hsrp_packets
 from state import vulnerable_ospf_packets
 from state import vulnerable_rip_packets
 from state import vulnerable_vrrp_packets
+from state import vulnerable_bgp_packets
 from utility import protocols
 
 from protocols import hsrp
@@ -25,6 +26,8 @@ from protocols import eigrp
 from protocols.eigrp_packet import EIGRP_PACKET
 from protocols import rip
 from protocols.rip_packet import RIP_PACKET
+from protocols import bgp
+from protocols.bgp_packet import BGP_PACKET
 
 import colorama
 from colorama import Fore, Back, Style
@@ -83,6 +86,14 @@ def parent_start(packet):
                 if not check_if_unique(vulnerable_hsrp_packet, vulnerable_hsrp_packets):
                     vulnerable_hsrp_packets.append(vulnerable_hsrp_packet)
 
+        if packet.haslayer(bgp.BGPOpen) and 'bgp' in user_var.protocol:
+            if bgp.detect_if_vulnerable(packet):
+                vulnerable_bgp_packet = BGP_PACKET()
+                vulnerable_bgp_packet.set_data(*bgp.get_packet_data(packet), True)
+
+                if not check_if_unique(vulnerable_bgp_packet, vulnerable_bgp_packets):
+                    vulnerable_bgp_packets.append(vulnerable_bgp_packet)
+
     detect_vulnerable_network_protocols(packet)
 
 def start_scan():
@@ -113,5 +124,9 @@ def start_scan():
     for v_packet in vulnerable_hsrp_packets:
         vulnerable = True
         print(Fore.CYAN + Style.BRIGHT + '[+]Detected a vulnerable HSRP configuration for {}'.format(v_packet.source_ip))
+
+    for v_packet in vulnerable_bgp_packets:
+        vulnerable = True
+        print(Fore.CYAN + Style.BRIGHT + '[+]Detected an unauthenticated BGP speaker {} (AS {}, router-id {})'.format(v_packet.source_ip, v_packet.local_as, v_packet.bgp_id))
 
     return vulnerable
