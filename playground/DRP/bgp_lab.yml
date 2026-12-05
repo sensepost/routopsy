@@ -1,0 +1,46 @@
+services:
+
+          BGP_R1:
+              container_name: BGP_R1
+              image: frrouting/frr:v8.4.1
+              networks:
+                  bgp-net:
+                      ipv4_address: 172.30.0.10
+              cap_add:
+                  - NET_ADMIN
+                  - NET_RAW
+                  - SYS_ADMIN
+              volumes:
+                  - ./frr_configs/bgp_daemons:/etc/frr/daemons
+                  - ./frr_configs/BGP_R1/zebra.conf:/etc/frr/zebra.conf
+                  - ./frr_configs/BGP_R1/bgpd.conf:/etc/frr/bgpd.conf
+          BGP_R2:
+              container_name: BGP_R2
+              image: frrouting/frr:v8.4.1
+              networks:
+                  bgp-net:
+                      ipv4_address: 172.30.0.20
+              cap_add:
+                  - NET_ADMIN
+                  - NET_RAW
+                  - SYS_ADMIN
+              volumes:
+                  - ./frr_configs/bgp_daemons:/etc/frr/daemons
+                  - ./frr_configs/BGP_R2/zebra.conf:/etc/frr/zebra.conf
+                  - ./frr_configs/BGP_R2/bgpd.conf:/etc/frr/bgpd.conf
+          VICTIM:
+              depends_on:
+                - BGP_R1
+              container_name: VICTIM
+              image: praqma/network-multitool
+              network_mode: service:BGP_R1
+              cap_add:
+                  - NET_ADMIN
+                  - NET_BROADCAST
+                  - NET_RAW
+networks:
+  bgp-net:
+    ipam:
+      driver: default
+      config:
+        - subnet: 172.30.0.0/16

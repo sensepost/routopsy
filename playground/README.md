@@ -17,6 +17,7 @@ A small OSPF/RIP/EIGRP network: an [FRRouting](https://frrouting.org/) router
 | `minilab.yml` | Base lab — OSPF, RIP and EIGRP with no authentication. |
 | `minilab_auth.yml` | Same, but with routing authentication configured. |
 | `minilab_22.yml` | Variant topology. |
+| `bgp_lab.yml` | Two FRR routers (`BGP_R1`/`BGP_R2`) in AS 65000 peering over **unauthenticated** iBGP, plus a victim host. |
 
 ```bash
 cd DRP
@@ -32,6 +33,26 @@ docker compose -f minilab.yml down
 The router image is pinned to `frrouting/frr:v8.4.1`. Daemons are selected in
 `frr_configs/daemons`; per-router protocol configs live under
 `frr_configs/R<n>/`.
+
+### BGP lab
+
+```bash
+cd DRP
+docker compose -f bgp_lab.yml up -d
+
+# watch the two routers establish an unauthenticated iBGP session
+docker exec BGP_R1 vtysh -c "show ip bgp summary"
+docker exec BGP_R1 vtysh -c "show ip bgp"
+
+docker compose -f bgp_lab.yml down
+```
+
+`BGP_R1` (172.30.0.10) and `BGP_R2` (172.30.0.20) peer in AS 65000 with no
+TCP-MD5, advertising `203.0.113.0/24` and `198.51.100.0/24`. Point Routopsy at
+the lab interface with `--protocol bgp --scan` to fingerprint the speakers,
+then `--inject`/`--redirect` against a `--target` to weaponise the session.
+BGP daemons for the lab are selected in `frr_configs/bgp_daemons`; router
+configs live under `frr_configs/BGP_R1/` and `frr_configs/BGP_R2/`.
 
 ## FHRP — First-Hop Redundancy Protocols (`FHRP/`)
 

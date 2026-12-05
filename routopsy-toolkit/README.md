@@ -9,8 +9,15 @@ routes or hijack the first hop and redirect victim traffic through the attacker.
 
 | Class | Protocols |
 |-------|-----------|
-| DRP   | OSPFv2, EIGRP, RIP |
+| DRP   | OSPFv2, EIGRP, RIP, BGP |
 | FHRP  | HSRP (v1 & v2), VRRP |
+
+BGP targets are fingerprinted from their OPEN message; a session carried
+without a TCP-MD5 signature is reported as unauthenticated. The weaponised
+router then peers with the victim and injects/redistributes routes. By default
+it uses the victim's observed ASN as its own local ASN (the internal-BGP case —
+a compromised iBGP peer or route-reflector client); for an eBGP target, set the
+`router bgp` line in the generated `*_bgpd.conf` to the ASN the victim expects.
 
 ## Requirements
 
@@ -84,6 +91,9 @@ sudo .venv/bin/python main.py --interface eth0 --protocol ospf --scan
 
 # Inject a route for 10.0.0.0/8 via a weaponised OSPF router
 sudo .venv/bin/python main.py --interface eth0 --protocol ospf --inject 10.0.0.0/8
+
+# Inject a prefix into an unauthenticated BGP peer
+sudo .venv/bin/python main.py --interface eth0 --protocol bgp --inject 203.0.113.0/24 --target <victim-ip>
 
 # Clean up afterwards
 sudo .venv/bin/python main.py --interface eth0 --clean
