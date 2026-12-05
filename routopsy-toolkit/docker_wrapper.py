@@ -1,4 +1,5 @@
 import docker
+import os
 import protocols.vrrp as vrrp
 from state import user_var
 
@@ -24,6 +25,24 @@ FRR_IMAGE = 'frrouting/frr:v8.4.1'
 # nofile limit, this makes FRR try to allocate gigabytes and abort on startup
 # ("out of memory: failed to allocate ... bytes"). Cap it so FRR starts anywhere.
 FRR_ULIMITS = [docker.types.Ulimit(name='nofile', soft=65536, hard=65536)]
+
+
+def _existing_volumes(volumes):
+    """Drop bind mounts whose source file is missing.
+
+    If --target does not match a detected speaker, the per-target config file is
+    never generated. Docker, asked to bind-mount a non-existent source path,
+    silently creates it as a *directory* — which then makes later runs crash
+    with IsADirectoryError when they try to open that path as a file. Skipping
+    missing sources keeps the run safe and leaves /tmp/config uncorrupted.
+    """
+    kept = {}
+    for src, spec in volumes.items():
+        if os.path.exists(src):
+            kept[src] = spec
+        else:
+            print(Fore.YELLOW + Style.BRIGHT + '[-]Skipping missing config {} (is --target a host the scan actually found?)'.format(src))
+    return kept
 
 _client = None
 
@@ -111,7 +130,7 @@ def build_and_run_container():
 
     container = get_client().containers.run(FRR_IMAGE, name=docker_name, cap_add=\
     ['NET_ADMIN', 'NET_RAW', 'SYS_ADMIN'], detach=True, network='host',\
-                          ulimits=FRR_ULIMITS, volumes=volumes)
+                          ulimits=FRR_ULIMITS, volumes=_existing_volumes(volumes))
 
     if 'running' in get_client().containers.get(docker_name).status:
         print(Fore.CYAN + Style.BRIGHT + '[+]Created and running container {}'.format(container.name))
@@ -139,7 +158,7 @@ def build_and_run_peer_container():
         volumes.update({'{}/{}_peer_staticd.conf'.format(user_var.path, user_var.target):{'bind': '/etc/frr/staticd.conf', 'mode': 'rw'}})
 
     container = get_client().containers.run(FRR_IMAGE, name=docker_name, cap_add=\
-    ['NET_ADMIN', 'NET_RAW', 'SYS_ADMIN'], detach=True, ulimits=FRR_ULIMITS, volumes=volumes)
+    ['NET_ADMIN', 'NET_RAW', 'SYS_ADMIN'], detach=True, ulimits=FRR_ULIMITS, volumes=_existing_volumes(volumes))
     
     if 'running' in get_client().containers.get(docker_name).status:
         print(Fore.CYAN + Style.BRIGHT + '[+]Created and running container {}'.format(container.name))
@@ -158,7 +177,7 @@ def build_and_run_container_vrrp():
 
     if vrrp_vulnerable:
         volume = {'{}/{}_keepalived.conf'.format(user_var.path, user_var.target):{'bind': '/usr/local/etc/keepalived/keepalived.conf', 'mode': 'rw'}}
-        container = get_client().containers.run(vrrp.docker_image, name=vrrp.docker_container_name, cap_add=vrrp.docker_capabilities, detach=True, network='host',volumes=volume)
+        container = get_client().containers.run(vrrp.docker_image, name=vrrp.docker_container_name, cap_add=vrrp.docker_capabilities, detach=True, network='host',volumes=_existing_volumes(volume))
 
         if 'running' in get_client().containers.get(vrrp.docker_container_name).status: 
             print(Fore.CYAN + Style.BRIGHT + '[+]Created and running container {}'.format(container.name))

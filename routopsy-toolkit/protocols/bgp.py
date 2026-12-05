@@ -104,6 +104,11 @@ def build_configurations(packet):
     bgpd_config += ' neighbor {} remote-as {}\n'.format(packet.source_ip, packet.local_as)
     bgpd_config += ' !\n'
     bgpd_config += ' address-family ipv4 unicast\n'
+    # Advertise ourselves as the next hop for everything we originate. Without
+    # this, locally-originated prefixes go out with next-hop 0.0.0.0 (especially
+    # when peering over a dynamic-neighbour / listen-range session), which the
+    # victim will not install, so the injected route never takes.
+    bgpd_config += '  neighbor {} next-hop-self\n'.format(packet.source_ip)
 
     staticd_config = ''
     pbrd_config = ''
