@@ -4,6 +4,9 @@ Routopsy is a toolkit built to attack often overlooked networking protocols. Rou
 
 For further information regarding the usage and such, refer to the Wiki @ https://github.com/sensepost/routopsy/wiki
 
+Background and the attack premise are covered in the SensePost blog post and
+Black Hat USA 2020 talk: [Routopsy – Hacking Routing with Routers](https://sensepost.com/blog/2020/routopsy-hacking-routing-with-routers/).
+
 ## Repository layout
 
 | Path | What it is |
