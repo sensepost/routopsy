@@ -7,6 +7,12 @@ stand up routing/FHRP daemons with weak or no authentication.
 > Requires Docker with the Compose v2 plugin (`docker compose`). The FHRP
 > helper script also falls back to the legacy `docker-compose` binary.
 
+> **containerlab labs:** [`containerlab/`](containerlab) has the same ideas
+> rebuilt as [containerlab](https://containerlab.dev/) topologies (OSPF and
+> BGP so far), each with a step-by-step attack walkthrough. Recommended if you
+> already use containerlab — see [`containerlab/README.md`](containerlab/README.md).
+> The Docker Compose labs below remain for a plain-Docker setup.
+
 ## DRP — Dynamic Routing Protocols (`DRP/`)
 
 A small OSPF/RIP/EIGRP network: an [FRRouting](https://frrouting.org/) router
