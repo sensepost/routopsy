@@ -19,6 +19,12 @@ colorama.init(autoreset=True)
 # version only needs bumping in one place.
 FRR_IMAGE = 'frrouting/frr:v8.4.1'
 
+# FRR's watchfrr sizes allocations to the container's max open-file limit. On
+# hosts (e.g. recent Debian/containerd) that hand containers an enormous default
+# nofile limit, this makes FRR try to allocate gigabytes and abort on startup
+# ("out of memory: failed to allocate ... bytes"). Cap it so FRR starts anywhere.
+FRR_ULIMITS = [docker.types.Ulimit(name='nofile', soft=65536, hard=65536)]
+
 _client = None
 
 
@@ -105,9 +111,9 @@ def build_and_run_container():
 
     container = get_client().containers.run(FRR_IMAGE, name=docker_name, cap_add=\
     ['NET_ADMIN', 'NET_RAW', 'SYS_ADMIN'], detach=True, network='host',\
-                          volumes=volumes)
-    
-    if 'running' in get_client().containers.get(docker_name).status: 
+                          ulimits=FRR_ULIMITS, volumes=volumes)
+
+    if 'running' in get_client().containers.get(docker_name).status:
         print(Fore.CYAN + Style.BRIGHT + '[+]Created and running container {}'.format(container.name))
     else:
         print('Created container {}, but something happened and it wont run.'.format(container.name))
@@ -133,7 +139,7 @@ def build_and_run_peer_container():
         volumes.update({'{}/{}_peer_staticd.conf'.format(user_var.path, user_var.target):{'bind': '/etc/frr/staticd.conf', 'mode': 'rw'}})
 
     container = get_client().containers.run(FRR_IMAGE, name=docker_name, cap_add=\
-    ['NET_ADMIN', 'NET_RAW', 'SYS_ADMIN'], detach=True, volumes=volumes)
+    ['NET_ADMIN', 'NET_RAW', 'SYS_ADMIN'], detach=True, ulimits=FRR_ULIMITS, volumes=volumes)
     
     if 'running' in get_client().containers.get(docker_name).status:
         print(Fore.CYAN + Style.BRIGHT + '[+]Created and running container {}'.format(container.name))
