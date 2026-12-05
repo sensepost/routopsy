@@ -1,0 +1,9 @@
+# Routopsy EIGRP practice lab (containerlab). One FRR router speaking
+# unauthenticated EIGRP (AS 100) on host bridge clabeigrp.
+name: routopsyeigrp
+topology:
+  nodes:
+    r1: {kind: frr, image: quay.io/frrouting/frr:containerlab-10.7.1, daemons: [eigrpd], startup-config: r1/frr.conf}
+    clabeigrp: {kind: bridge}
+  links:
+    - endpoints: ["r1:eth1", "clabeigrp:eth1"]

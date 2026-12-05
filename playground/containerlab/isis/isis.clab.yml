@@ -1,0 +1,9 @@
+# Routopsy IS-IS practice lab (containerlab). One FRR router speaking
+# unauthenticated IS-IS (level-2) on host bridge clabisis.
+name: routopsyisis
+topology:
+  nodes:
+    r1: {kind: frr, image: quay.io/frrouting/frr:containerlab-10.7.1, daemons: [isisd], startup-config: r1/frr.conf}
+    clabisis: {kind: bridge}
+  links:
+    - endpoints: ["r1:eth1", "clabisis:eth1"]
