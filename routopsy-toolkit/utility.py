@@ -91,7 +91,12 @@ def iptablesSNAT(action, user_var):
 def iptablesDNAT(action, user_var):
     our_ip = get_ip_address_from_interface(user_var.interface)
 
-    for cidr in user_var.redirectaddresses:
+    # --redirect targets live in redirectaddresses; --redirect-local targets
+    # live in redirect_local_ip_addresses. Both need the DNAT rule, so cover
+    # both lists (one is empty for any given attack).
+    redirect_targets = (user_var.redirectaddresses or []) + (user_var.redirect_local_ip_addresses or [])
+
+    for cidr in redirect_targets:
         network = ipaddress.ip_network(cidr, strict=False)
         dst_range = '{}-{}'.format(network.network_address, network.broadcast_address)
         _run_iptables(action, 'nat', 'PREROUTING',
@@ -102,6 +107,19 @@ def iptablesDNAT(action, user_var):
 def iptablesFILTER(action, user_var):
     _run_iptables(action, 'filter', 'DOCKER-USER',
                   ['-o', user_var.interface, '-j', 'ACCEPT'])
+
+
+def set_ipv4_forwarding(enabled):
+    """Enable/disable host IPv4 forwarding.
+
+    The DRP inject/redirect attacks (and especially the -local variants) rely on
+    the attacker host forwarding intercepted traffic on to its real destination.
+    Without forwarding the intercept black-holes. Previously only the HSRP path
+    enabled this.
+    """
+    value = '1' if enabled else '0'
+    subprocess.run(['sysctl', '-w', 'net.ipv4.ip_forward={}'.format(value)],
+                   capture_output=True, text=True)
 
 
 def deleteRoutes(cidr):
