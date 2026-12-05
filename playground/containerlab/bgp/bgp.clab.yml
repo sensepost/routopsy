@@ -1,0 +1,29 @@
+# Routopsy BGP practice lab (containerlab)
+#
+# Two FRR routers peering over UNAUTHENTICATED iBGP (AS 65000) on a shared L2
+# segment (host bridge clabbgp). Because they exchange BGP OPEN messages on the
+# segment, Routopsy — sniffing the bridge from the host — can fingerprint the
+# speakers and weaponise the session to inject routes.
+#
+# Use ./deploy.sh (it creates the host bridge) and ./destroy.sh.
+name: routopsybgp
+
+topology:
+  nodes:
+    r1:
+      kind: frr
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [bgpd]
+      startup-config: r1/frr.conf
+    r2:
+      kind: frr
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [bgpd]
+      startup-config: r2/frr.conf
+
+    clabbgp:
+      kind: bridge
+
+  links:
+    - endpoints: ["r1:eth1", "clabbgp:eth1"]
+    - endpoints: ["r2:eth1", "clabbgp:eth2"]

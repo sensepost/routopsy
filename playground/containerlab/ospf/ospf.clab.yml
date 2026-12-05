@@ -1,0 +1,25 @@
+# Routopsy OSPF practice lab (containerlab)
+#
+# A single FRR router speaking UNAUTHENTICATED OSPFv2 on a shared L2 segment.
+# The segment is a host Linux bridge (clabospf) so Routopsy, running on the
+# host, can sniff the OSPF hellos on that bridge and attack the speaker.
+#
+# The host bridge must exist before `containerlab deploy`; use ./deploy.sh,
+# which creates it (and gives the host an address on the segment) for you.
+name: routopsyospf
+
+topology:
+  nodes:
+    r1:
+      kind: frr
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [ospfd]
+      startup-config: r1/frr.conf
+
+    # Shared broadcast segment. The node name must match the host bridge that
+    # deploy.sh creates. Routopsy sniffs this bridge from the host.
+    clabospf:
+      kind: bridge
+
+  links:
+    - endpoints: ["r1:eth1", "clabospf:eth1"]

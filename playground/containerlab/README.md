@@ -1,0 +1,59 @@
+# Routopsy playground — containerlab labs
+
+[containerlab](https://containerlab.dev/) labs for practising Routopsy against
+real routing daemons. They replace the hand-rolled Docker Compose labs in the
+parent directory with proper network topologies: each lab puts one or more
+[FRRouting](https://frrouting.org/) routers on a shared L2 segment (a host
+Linux bridge) that Routopsy sniffs and attacks from the host — exactly the
+position an attacker has on a real LAN.
+
+| Lab | Protocol | What it stands up |
+|-----|----------|-------------------|
+| [`ospf/`](ospf) | OSPFv2 | One FRR router speaking unauthenticated OSPF. |
+| [`bgp/`](bgp)  | BGP | Two FRR routers peering over unauthenticated iBGP (AS 65000). |
+
+Each lab has a `WALKTHROUGH.md` with the full attack, step by step.
+
+## Requirements
+
+- Linux host with **Docker** and **root** (same as Routopsy itself).
+- **containerlab** — install it per the official instructions:
+  <https://containerlab.dev/install/>. It is not bundled here; it installs a
+  system binary, so run the installer yourself and review it first.
+- Routopsy set up in [`../../routopsy-toolkit`](../../routopsy-toolkit)
+  (`python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`).
+
+The FRR routers use the containerlab FRR image
+(`quay.io/frrouting/frr:containerlab-10.7.1`), pulled automatically on first
+deploy.
+
+## How the labs are wired
+
+containerlab does not create host bridges itself, so each lab ships a
+`deploy.sh` that:
+
+1. creates the host bridge for the segment (e.g. `clabospf`) and gives the host
+   an address on it, so Routopsy's weaponised router can peer over the segment;
+2. runs `containerlab deploy`.
+
+`destroy.sh` tears the lab down, removes the bridge, and cleans up the
+`FORWARD` iptables rules containerlab leaves behind.
+
+```bash
+cd ospf
+./deploy.sh        # stand up the lab (prints the attack commands)
+./destroy.sh       # tear it all down
+```
+
+Routers are reachable as `clab-<lab>-<node>` (e.g. `clab-routopsyospf-r1`);
+inspect them with `sudo docker exec <name> vtysh -c "<command>"` or
+`sudo containerlab inspect -t <lab>.clab.yml`.
+
+> Only run these against networks you are authorised to test. The labs are
+> isolated on their own host bridge, but they do stand up real routing daemons.
+
+## Adding more protocols
+
+RIP, EIGRP and VRRP follow the same pattern: an FRR node with the matching
+`daemons:` entry and a `startup-config`, linked to a `bridge` node that the host
+sniffs. Copy the `ospf/` lab and swap the daemon and config.
