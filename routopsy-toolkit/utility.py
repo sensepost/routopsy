@@ -95,8 +95,6 @@ def iptablesFILTER(action, user_var):
     rule = iptc.Rule()
     rule.out_interface = user_var.interface
     rule.create_target("ACCEPT")
-    chain.insert_rule(rule)
-    chain.delete_rule(rule)
 
     if action == 'insert':
         chain.insert_rule(rule)
@@ -155,9 +153,10 @@ def editRoutes(cidr_network, gateway, action):
                     # gateway[count]))
                     ip.route("delete", dst=ip_and_cidr[0], mask=int(ip_and_cidr[1]), gateway=gateway[count])
 
-        ## FIXME
-        except:
-            print('invalid IP')
+        except Exception as exc:
+            # Don't swallow KeyboardInterrupt/SystemExit, and surface the
+            # actual error so a failed route op isn't silently labelled a bad IP.
+            print('Could not {} route {}: {}'.format(action, x, exc))
 
         finally:
             count += 1
