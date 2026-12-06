@@ -87,10 +87,11 @@ def build_configurations(packet):
     routes. By default we use the victim's observed ASN as our own local ASN
     (the internal-BGP case: a compromised iBGP peer or route-reflector client),
     which is the most common unauthenticated-BGP scenario. For an eBGP target,
-    set `router bgp` to the ASN the victim expects from this peer.
+    pass --asn with the ASN the victim expects from this peer; our local ASN
+    becomes that while the neighbour's remote-as stays the victim's observed ASN.
     """
 
-    our_as = packet.local_as
+    our_as = user_var.asn if user_var.asn else packet.local_as
     our_router_id = utility.get_ip_address_from_interface(user_var.interface)
 
     bgpd_config = '!\n'

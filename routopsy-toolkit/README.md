@@ -16,8 +16,8 @@ BGP targets are fingerprinted from their OPEN message; a session carried
 without a TCP-MD5 signature is reported as unauthenticated. The weaponised
 router then peers with the victim and injects/redistributes routes. By default
 it uses the victim's observed ASN as its own local ASN (the internal-BGP case —
-a compromised iBGP peer or route-reflector client); for an eBGP target, set the
-`router bgp` line in the generated `*_bgpd.conf` to the ASN the victim expects.
+a compromised iBGP peer or route-reflector client); for an eBGP target, pass
+`--asn <n>` with the ASN the victim expects from this peer.
 
 ## Requirements
 
@@ -80,6 +80,7 @@ sudo .venv/bin/python main.py --interface <iface> [options]
 | `--count <n>` | Number of packets to capture while scanning (default 1, or unlimited when `--scan-timeout` is set). |
 | `--scan-timeout <s>` | Stop the scan after `<s>` seconds even if `--count` packets haven't arrived. Use this for quiet protocols like BGP, whose OPEN only appears on session (re)establishment — a fixed `--count` can otherwise block indefinitely. |
 | `--attack-count <n>` | HSRP attack duration in packets (default 100). |
+| `--asn <n>` | BGP only: local ASN for the weaponised router. Defaults to the victim's observed ASN (iBGP); set it to the ASN the victim expects from this peer to target an **eBGP** session. |
 | `--password <pass>` | Password for protocols using crypto/plaintext auth. |
 | `--path <dir>` | Where generated router configs are read/written (default `/tmp/config`). |
 | `--clean` | Tear down containers, iptables rules and blackhole routes. |
