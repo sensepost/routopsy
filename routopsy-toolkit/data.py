@@ -3,6 +3,7 @@ class Data:
         self.interface = None
         self.count = None
         self.scan_timeout = None
+        self.asn = None
         self.inject = None
         self.ipaddress = None
         self.scan = None
