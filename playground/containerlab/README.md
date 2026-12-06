@@ -15,13 +15,13 @@ position an attacker has on a real LAN.
 | [`isis/`](isis) | IS-IS | One FRR router speaking unauthenticated IS-IS (level-2). |
 | [`bgp/`](bgp)  | BGP | Two FRR routers peering over unauthenticated iBGP (AS 65000). |
 | [`local/`](local) | OSPF (`-local`) | Multi-subnet lab for `--inject-local` / `--redirect-local`: a remote source, a router, and a host on the attacker's subnet. |
+| [`vrrp/`](vrrp) | VRRP (FHRP) | A keepalived master owning a virtual-IP gateway + a victim; Routopsy takes the gateway over. |
+| [`hsrp/`](hsrp) | HSRP (FHRP) | A **simulated** HSRP active router (a scapy speaker — no open-source HSRP daemon exists) + a victim. |
 
 Each lab has a `WALKTHROUGH.md` with the full attack, step by step.
 
-**FHRP (VRRP/HSRP)** isn't rebuilt here — it maps naturally to the keepalived
-setup in the Docker Compose lab under [`../FHRP`](../FHRP), which already stands
-up a vulnerable VRRP master/backup pair. containerlab here focuses on the
-dynamic routing protocols, where its topology model adds the most.
+The Docker Compose FHRP lab under [`../FHRP`](../FHRP) (keepalived master/backup)
+remains as an alternative for VRRP without containerlab.
 
 ## Requirements
 
