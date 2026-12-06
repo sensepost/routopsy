@@ -1,0 +1,27 @@
+# Routopsy VRRP (FHRP) practice lab (containerlab).
+# A keepalived master owns virtual IP 10.70.70.100 on host bridge clabvrrp; a
+# victim defaults through that VIP. Routopsy, on the host, detects the master
+# and takes over the VIP with a higher-priority keepalived of its own.
+name: routopsyvrrp
+
+topology:
+  nodes:
+    vrrp_master:
+      kind: linux
+      image: osixia/keepalived:2.0.19
+      binds:
+        - master.conf:/usr/local/etc/keepalived/keepalived.conf
+      exec:
+        - ip addr add 10.70.70.2/24 dev eth1
+        - ip link set eth1 up
+    victim:
+      kind: linux
+      image: praqma/network-multitool
+      exec:
+        - ip addr add 10.70.70.60/24 dev eth1
+        - ip link set eth1 up
+        - ip route replace default via 10.70.70.100
+    clabvrrp: {kind: bridge}
+  links:
+    - endpoints: ["vrrp_master:eth1", "clabvrrp:vm_master"]
+    - endpoints: ["victim:eth1", "clabvrrp:vm_victim"]
