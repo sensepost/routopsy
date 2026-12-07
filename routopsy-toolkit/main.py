@@ -31,6 +31,8 @@ from protocols import eigrp
 from protocols import rip
 from protocols import bgp
 from protocols import isis
+from protocols import glbp
+from state import vulnerable_glbp_packets
 import utility
 
 import colorama
@@ -116,6 +118,10 @@ def _collect_speakers(visibility):
         visibility.add_speaker('vrrp', p.source_ip,
                                getattr(p, 'authentication_type', 0) not in (None, 0),
                                'VRID {}, vIP {}'.format(p.virtual_router_id, p.virtual_ip_address))
+    for p in vulnerable_glbp_packets:
+        visibility.add_speaker('glbp', p.source_ip,
+                               getattr(p, 'authentication', None) == '<md5>',
+                               'group {}, vIP {}'.format(p.group, p.virtual_ip))
 
 
 def _finalise_report_attack_state(visibility, converge_timeout=60, poll_interval=5):
@@ -378,6 +384,11 @@ def main():
                 print(Fore.YELLOW + Style.BRIGHT + '[-]Performing an HSRP attack')
                 hsrp.hsrp_attack_start(user_var.attack_count)
                 print(Fore.YELLOW + Style.BRIGHT + '[-]Finished HSRP attack')
+
+            if 'glbp' in user_var.protocol and user_var.attack:
+                print(Fore.YELLOW + Style.BRIGHT + '[-]Performing a GLBP attack')
+                glbp.glbp_attack_start(user_var.attack_count)
+                print(Fore.YELLOW + Style.BRIGHT + '[-]Finished GLBP attack')
 
             if 'vrrp' in user_var.protocol and user_var.attack:
                 vrrp_config = None

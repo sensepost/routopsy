@@ -9,7 +9,7 @@ from state import user_var
 
 #This will keep a dictionary for all protocols and their equivalent filter in scapy.
 #protocols = {'ospf':89, 'eigrp':88, 'vrrp':112}
-protocols = ['ospf','eigrp','rip','vrrp','hsrp','bgp','isis']
+protocols = ['ospf','eigrp','rip','vrrp','hsrp','bgp','isis','glbp']
 
 # too lazy to write up the regex, whoever wrote this (https://www.regextester.com/99476), thank you
 ip_cidr_regex = r'^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])(\/([0-9]|[1-2][0-9]|3[0-2]))$'
@@ -18,6 +18,9 @@ ip_regex = r'^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9
 
 def get_ip_address_from_interface(interface_name):
     return netifaces.ifaddresses(interface_name)[netifaces.AF_INET][0]['addr']
+
+def get_mac_address_from_interface(interface_name):
+    return netifaces.ifaddresses(interface_name)[netifaces.AF_LINK][0]['addr']
 
 def get_ip_netmask_from_interface(interface_name):
     return netifaces.ifaddresses(interface_name)[netifaces.AF_INET][0]['netmask']
