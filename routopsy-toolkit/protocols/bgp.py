@@ -19,6 +19,45 @@ import docker_wrapper
 # when the real ASN is 4 bytes and carried in a capability instead.
 AS_TRANS = 23456
 
+# RFC 6996 private-use ASN ranges. Kubernetes CNI BGP implementations default
+# into these: Calico's default is 64512, MetalLB/Cilium examples commonly use
+# 64512/64513/65000..65535, and 4-byte private ASNs are also used at scale.
+_PRIV_ASN_16 = (64512, 65534)
+_PRIV_ASN_32 = (4200000000, 4294967294)
+CALICO_DEFAULT_ASN = 64512
+
+
+def is_private_asn(asn):
+    """True if asn is in an RFC 6996 private-use range."""
+    try:
+        asn = int(asn)
+    except (TypeError, ValueError):
+        return False
+    return (_PRIV_ASN_16[0] <= asn <= _PRIV_ASN_16[1] or
+            _PRIV_ASN_32[0] <= asn <= _PRIV_ASN_32[1])
+
+
+def classify_bgp_speaker(asn):
+    """Heuristic: does this BGP speaker look like a Kubernetes/CNI node?
+
+    CNI BGP speakers (Calico, Cilium, MetalLB, kube-router) advertise pod and
+    LoadBalancer/service prefixes from private-use ASNs. A private ASN on an
+    unauthenticated session is a strong tell that the peer is a cluster node
+    whose service routing can be hijacked. Returns (likely_cni, reason).
+    """
+    try:
+        asn_i = int(asn)
+    except (TypeError, ValueError):
+        return False, ""
+    if asn_i == CALICO_DEFAULT_ASN:
+        return True, "AS {} is Calico's default ASN".format(CALICO_DEFAULT_ASN)
+    if _PRIV_ASN_16[0] <= asn_i <= _PRIV_ASN_16[1]:
+        return True, ("private 16-bit ASN (RFC 6996), common for CNI BGP "
+                      "(Calico/MetalLB/Cilium)")
+    if _PRIV_ASN_32[0] <= asn_i <= _PRIV_ASN_32[1]:
+        return True, "private 32-bit ASN (RFC 6996), common for CNI BGP"
+    return False, ""
+
 
 def _extract_four_byte_asn(packet):
     """Return the 4-byte ASN from the OPEN's capabilities, if advertised."""
