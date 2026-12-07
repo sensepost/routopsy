@@ -3,9 +3,6 @@
 This is the cheapest and highest-value check: it catches syntax errors, missing
 dependencies, and scapy/pyroute2 contrib API drift — the class of bit-rot that
 stops the tool loading at all.
-
-(`config_builder.py` is intentionally excluded: it is dead code — nothing imports
-it and it references names that no longer exist in `state`. Worth removing.)
 """
 import importlib
 
