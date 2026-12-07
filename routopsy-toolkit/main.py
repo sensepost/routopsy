@@ -35,12 +35,24 @@ import colorama
 from colorama import Fore, Back, Style
 colorama.init(autoreset=True)
 
-def run_crack(interface, pcap, wordlist, count, timeout):
+# Maps each protocol to its John the Ripper "jumbo" format name, for the hint
+# printed next to an exported hash. IS-IS has no John format.
+_JOHN_FORMAT = {
+    'ospf': 'net-md5',
+    'rip': 'net-md5',
+    'bgp': 'tcp-md5',
+    'hsrp': 'hsrp',
+    'eigrp': 'eigrp',
+}
+
+
+def run_crack(interface, pcap, wordlist, count, timeout, john_out=None):
     """Capture (or load) authenticated packets and crack their keys offline.
 
     pcap is read if given; otherwise we sniff live on `interface`. Recovered
     keys are printed; for anything not in the wordlist we emit a John the Ripper
-    line so the work can move to a GPU rig.
+    line so the work can move to a GPU rig. With `john_out`, every challenge's
+    hash line is also written to that file for offline GPU cracking.
     """
     from scapy.all import rdpcap, sniff
 
@@ -55,19 +67,28 @@ def run_crack(interface, pcap, wordlist, count, timeout):
         except KeyboardInterrupt:
             packets = []
 
-    results = auth_crack.crack_packets(packets, wordlist)
-    if not results:
-        print(Fore.YELLOW + Style.BRIGHT + '[-]No crackable authentication found in the captured packets.')
-        return
+    if wordlist:
+        results = auth_crack.crack_packets(packets, wordlist)
+        if not results:
+            print(Fore.YELLOW + Style.BRIGHT + '[-]No crackable authentication found in the captured packets.')
+        for challenge, key in results:
+            header = '[{}] {} - {}'.format(challenge.protocol.upper(), challenge.source_ip, challenge.algo_label)
+            if key is not None:
+                print(Fore.GREEN + Style.BRIGHT + '[+]{}  KEY RECOVERED: {}'.format(header, key))
+            else:
+                print(Fore.RED + Style.BRIGHT + '[-]{}  key not in wordlist'.format(header))
+                if challenge.john:
+                    fmt = _JOHN_FORMAT.get(challenge.protocol, '?')
+                    print('     john --format={}: {}'.format(fmt, challenge.john))
 
-    for challenge, key in results:
-        header = '[{}] {} - {}'.format(challenge.protocol.upper(), challenge.source_ip, challenge.algo_label)
-        if key is not None:
-            print(Fore.GREEN + Style.BRIGHT + '[+]{}  KEY RECOVERED: {}'.format(header, key))
+    if john_out:
+        lines = auth_crack.export_john(packets)
+        if lines:
+            with open(john_out, 'w') as fh:
+                fh.write('\n'.join(lines) + '\n')
+            print(Fore.GREEN + Style.BRIGHT + '[+]Wrote {} John the Ripper hash line(s) to {}'.format(len(lines), john_out))
         else:
-            print(Fore.RED + Style.BRIGHT + '[-]{}  key not in wordlist'.format(header))
-            if challenge.john:
-                print('     john --format=net-md5 (salt$hash): {}'.format(challenge.john))
+            print(Fore.YELLOW + Style.BRIGHT + '[-]No exportable hashes (IS-IS has no John format).')
 
 
 def main():
@@ -362,8 +383,9 @@ if __name__== "__main__":
     parser.add_argument('--password', required=False, help='Specify the password to setup crypto auth between the protocols.')
     parser.add_argument('--path', required=False, help='Specify the location where config files are stored and read from.', default='/tmp/config')
     parser.add_argument('--crack', required=False, action='store_true', help='Offline-crack captured protocol authentication against a wordlist. Capture live on --interface, or read a --pcap.')
-    parser.add_argument('--wordlist', required=False, help='Wordlist file to use with --crack.')
+    parser.add_argument('--wordlist', required=False, help='Wordlist file to use with --crack. Optional if only --john is given.')
     parser.add_argument('--pcap', required=False, help='Read packets from this pcap for --crack instead of capturing live.')
+    parser.add_argument('--john', required=False, help='Also write captured auth hashes to this file as John the Ripper lines (net-md5/tcp-md5/hsrp/eigrp) for offline GPU cracking.')
 
     args = parser.parse_args()
 
@@ -371,7 +393,10 @@ if __name__== "__main__":
     # machinery, a target, or (when reading a pcap) an interface. Handle it
     # first and exit.
     if args.crack:
-        if not args.wordlist or not os.path.isfile(args.wordlist):
+        if not args.wordlist and not args.john:
+            print('Provide a --wordlist to crack, and/or --john <file> to export hashes.')
+            sys.exit(1)
+        if args.wordlist and not os.path.isfile(args.wordlist):
             print('Please provide a valid --wordlist for --crack.')
             sys.exit(1)
         if not args.pcap and not args.interface:
@@ -384,7 +409,8 @@ if __name__== "__main__":
             print('The interface provided does not exist')
             sys.exit(1)
         run_crack(args.interface, args.pcap, args.wordlist,
-                  int(args.count) if args.count else 0, args.scan_timeout)
+                  int(args.count) if args.count else 0, args.scan_timeout,
+                  john_out=args.john)
         sys.exit(0)
 
     validate = True

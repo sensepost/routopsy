@@ -72,6 +72,35 @@ class AuthChallenge:
 
 
 # --------------------------------------------------------------------------- #
+# John the Ripper hash export
+# --------------------------------------------------------------------------- #
+# Each keyed-MD5 / HMAC construction maps onto a John the Ripper "jumbo" format
+# so the recovered challenges can be handed to a GPU rig. The salt bytes here
+# are exactly what each format hashes before the key, so the lines reproduce
+# the formats' own self-test vectors. (IS-IS HMAC-MD5 has no JtR format, so
+# those challenges simply carry no John line.)
+
+def _john_netmd5(salt, digest):
+    # net-md5: OSPFv2 / RIPv2 keyed-MD5, key zero-padded to 16 bytes.
+    return "$netmd5$" + salt.hex() + "$" + digest.hex()
+
+
+def _john_tcpmd5(salt, digest):
+    # tcp-md5: BGP TCP-MD5 signature (RFC 2385).
+    return "$tcpmd5$" + salt.hex() + "$" + digest.hex()
+
+
+def _john_hsrp(salt, digest):
+    # hsrp: HSRPv1 MD5 (salt is the 50-byte payload with the digest zeroed).
+    return "$hsrp$" + salt.hex() + "$" + digest.hex()
+
+
+def _john_eigrp(salt, digest):
+    # eigrp: algo 2 = MD5, have_extra_salt = 0 ("x" placeholder), no IP.
+    return "$eigrp$2$" + salt.hex() + "$0$x$" + digest.hex()
+
+
+# --------------------------------------------------------------------------- #
 # Per-protocol extractors
 # --------------------------------------------------------------------------- #
 
@@ -118,7 +147,7 @@ def _ospf_challenges(packet):
 
     return [AuthChallenge(
         "ospf", _ip_src(packet), "OSPFv2 keyed-MD5 (RFC 2328-D)",
-        digest, compute, None,
+        digest, compute, _john_netmd5(message, digest),
         "key-id {}, seq {}".format(o.keyid, o.seq))]
 
 
@@ -165,7 +194,7 @@ def _rip_challenges(packet):
 
     return [AuthChallenge(
         "rip", _ip_src(packet), "RIPv2 keyed-MD5 (RFC 2082)",
-        digest, compute, None,
+        digest, compute, _john_netmd5(message, digest),
         "key-id {}".format(key_id))]
 
 
@@ -234,7 +263,7 @@ def _bgp_challenges(packet):
 
     return [AuthChallenge(
         "bgp", ip.src, "BGP TCP-MD5 (RFC 2385)",
-        digest, compute, None,
+        digest, compute, _john_tcpmd5(message, digest),
         "{} -> {}".format(ip.src, ip.dst))]
 
 
@@ -313,7 +342,7 @@ def _hsrp_challenges(packet):
 
     return [AuthChallenge(
         "hsrp", _ip_src(packet), "HSRPv1 MD5 (RFC 1828 keyed-MD5)",
-        digest, compute, None,
+        digest, compute, _john_hsrp(salt, digest),
         "key-id {}".format(key_id))]
 
 
@@ -389,7 +418,7 @@ def _eigrp_challenges(packet):
 
     return [AuthChallenge(
         "eigrp", ip.src, "EIGRP MD5 (Cisco keyed-MD5)",
-        digest, compute, None,
+        digest, compute, _john_eigrp(salt, digest),
         "key-id {}".format(key_id))]
 
 
@@ -530,3 +559,16 @@ def crack_packets(packets, wordlist_path):
         recovered = crack_challenge(challenge, iter_words(wordlist_path))
         results.append((challenge, recovered))
     return results
+
+
+def export_john(packets):
+    """John the Ripper hash lines for every challenge in ``packets``.
+
+    One line per speaker (same dedup as cracking). Challenges whose protocol
+    has no John format (IS-IS) are skipped. Feed the output to a jumbo build::
+
+        john --format=net-md5 --wordlist=rockyou.txt hashes.txt
+    """
+    challenges = _dedupe(
+        [c for p in packets for c in extract_challenges(p)])
+    return [c.john for c in challenges if c.john]

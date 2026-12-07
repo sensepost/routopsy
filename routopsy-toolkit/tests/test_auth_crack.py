@@ -262,6 +262,44 @@ def test_non_auth_packet_yields_no_challenges():
     assert auth_crack.extract_challenges(Ether() / IP() / UDP()) == []
 
 
+# --------------------------------------------------------------------------- #
+# John the Ripper export
+# --------------------------------------------------------------------------- #
+
+def _john_for(packet):
+    return auth_crack.extract_challenges(packet)[0].john
+
+
+def test_john_lines_use_the_right_format_tag():
+    assert _john_for(_ospf_packet()).startswith("$netmd5$")
+    assert _john_for(_rip_packet()).startswith("$netmd5$")
+    assert _john_for(_bgp_packet()).startswith("$tcpmd5$")
+    assert _john_for(_hsrp_packet()).startswith("$hsrp$")
+    assert _john_for(_eigrp_packet()).startswith("$eigrp$2$")
+
+
+def test_john_line_embeds_the_observed_digest():
+    # The hash half of every line is the digest seen on the wire.
+    for pkt in (_ospf_packet(), _rip_packet(), _bgp_packet(),
+                _hsrp_packet(), _eigrp_packet()):
+        ch = auth_crack.extract_challenges(pkt)[0]
+        assert ch.john.rsplit("$", 1)[-1] == ch.digest.hex()
+
+
+def test_isis_has_no_john_line():
+    # IS-IS HMAC-MD5 has no John format, so it must not be exported.
+    assert auth_crack.extract_challenges(_isis_packet())[0].john is None
+
+
+def test_export_john_dedupes_and_skips_isis():
+    packets = [_ospf_packet(), _bgp_packet(), _bgp_packet(),
+               _hsrp_packet(), _isis_packet()]
+    lines = auth_crack.export_john(packets)
+    # ospf + bgp (deduped to one) + hsrp = 3; IS-IS excluded.
+    assert len(lines) == 3
+    assert not any(ln.startswith("$isis") for ln in lines)
+
+
 def _devnull():
     import os
     return os.devnull
