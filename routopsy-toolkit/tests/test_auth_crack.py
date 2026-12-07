@@ -17,6 +17,15 @@ OSPF_MD5_FRAME = (
 )
 OSPF_MD5_KEY = "ospfkey123"
 
+# --- RIPv2 keyed-MD5 (key-chain cryptographic-algorithm md5, ripkey123) -----
+RIP_MD5_FRAME = (
+    "01005e000009aac1ab207525080045c0005c44ef400001111dac0a2c2c01e000"
+    "0009020802080048697902020000ffff0003002c011400000002000000000000"
+    "000000020000ac141400ffffff000000000000000001ffff0001ad34e2801b60"
+    "35711fed569b0ef95335"
+)
+RIP_MD5_KEY = "ripkey123"
+
 # --- BGP TCP-MD5 (neighbor ... password bgpkey123) --------------------------
 BGP_MD5_FRAME = (
     "aac1ab5cee13aac1ab3f7a8f080045c00053bcbe4000010639b60a3737010a3737"
@@ -37,6 +46,11 @@ ISIS_MD5_KEY = "isiskey123"
 def _ospf_packet():
     from scapy.layers.l2 import Ether
     return Ether(bytes.fromhex(OSPF_MD5_FRAME))
+
+
+def _rip_packet():
+    from scapy.layers.l2 import Ether
+    return Ether(bytes.fromhex(RIP_MD5_FRAME))
 
 
 def _bgp_packet():
@@ -72,6 +86,32 @@ def test_ospf_md5_recovered_from_wordlist(tmp_path):
     wl.write_text("cisco\npassword\n{}\nadmin\n".format(OSPF_MD5_KEY))
     (challenge, key), = auth_crack.crack_packets([_ospf_packet()], str(wl))
     assert key == OSPF_MD5_KEY
+
+
+# --------------------------------------------------------------------------- #
+# RIPv2 keyed-MD5
+# --------------------------------------------------------------------------- #
+
+def test_rip_md5_challenge_is_extracted():
+    (ch,) = auth_crack.extract_challenges(_rip_packet())
+    assert ch.protocol == "rip"
+    assert ch.source_ip == "10.44.44.1"
+    assert "MD5" in ch.algo_label
+    assert len(ch.digest) == 16
+
+
+def test_rip_md5_key_verifies():
+    ch = auth_crack.extract_challenges(_rip_packet())[0]
+    assert ch.verify(RIP_MD5_KEY) is True
+    assert ch.verify("wrongkey") is False
+    assert ch.verify("") is False
+
+
+def test_rip_md5_recovered_from_wordlist(tmp_path):
+    wl = tmp_path / "w.txt"
+    wl.write_text("cisco\npassword\n{}\nadmin\n".format(RIP_MD5_KEY))
+    (challenge, key), = auth_crack.crack_packets([_rip_packet()], str(wl))
+    assert key == RIP_MD5_KEY
 
 
 # --------------------------------------------------------------------------- #
