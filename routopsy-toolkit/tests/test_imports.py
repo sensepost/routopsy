@@ -15,6 +15,7 @@ MODULES = [
     "protocol_parser",
     "docker_wrapper",
     "vuln_scanner",
+    "auth_crack",
     "main",
     "protocols.ospf",
     "protocols.eigrp",

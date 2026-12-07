@@ -1,0 +1,143 @@
+"""Known-answer tests for the offline auth cracker.
+
+Every fixture is a *real* authenticated packet captured from FRR in the
+containerlab auth labs, with a key we set ourselves. A wrong digest
+construction simply never matches, so these double as correctness tests for the
+crypto.
+"""
+import auth_crack
+
+
+# --- OSPFv2 keyed-MD5 (message-digest-key 1 md5 ospfkey123) -----------------
+OSPF_MD5_FRAME = (
+    "01005e000005aac1abf3de9c080045c0005092f900000159278c0a0a1401"
+    "e00000050201002c0a0a14010000000000000002000001106b1692f8"
+    "ffffff00000102010000000400000000000000009396ff02dcfa1ea2"
+    "1ce114f09e25c6ce"
+)
+OSPF_MD5_KEY = "ospfkey123"
+
+# --- BGP TCP-MD5 (neighbor ... password bgpkey123) --------------------------
+BGP_MD5_FRAME = (
+    "aac1ab5cee13aac1ab3f7a8f080045c00053bcbe4000010639b60a3737010a3737"
+    "02ba2000b3723bad872712ab05a01801bc1370000001011312867a51cdd50cd796"
+    "2ff78099180ca997ffffffffffffffffffffffffffffffff00170306090604"
+)
+BGP_MD5_KEY = "bgpkey123"
+
+# --- IS-IS HMAC-MD5 (isis password md5 isiskey123), hello padding disabled --
+ISIS_MD5_FRAME = (
+    "0180c2000015aac1ab8f49b50040fefe03831b01001001000002000000000001000a"
+    "003d40000000000000000a1136b8266ac76846f6d207dafd0eb12c11158101cc0104"
+    "0349000084040a3c3c01"
+)
+ISIS_MD5_KEY = "isiskey123"
+
+
+def _ospf_packet():
+    from scapy.layers.l2 import Ether
+    return Ether(bytes.fromhex(OSPF_MD5_FRAME))
+
+
+def _bgp_packet():
+    from scapy.layers.l2 import Ether
+    return Ether(bytes.fromhex(BGP_MD5_FRAME))
+
+
+def _isis_packet():
+    from scapy.layers.l2 import Dot3     # 802.3 + LLC, not EthernetII
+    return Dot3(bytes.fromhex(ISIS_MD5_FRAME))
+
+
+# --------------------------------------------------------------------------- #
+# OSPF
+# --------------------------------------------------------------------------- #
+
+def test_ospf_md5_challenge_is_extracted():
+    (ch,) = auth_crack.extract_challenges(_ospf_packet())
+    assert ch.protocol == "ospf"
+    assert "MD5" in ch.algo_label
+    assert len(ch.digest) == 16
+
+
+def test_ospf_md5_correct_key_verifies_and_wrong_key_does_not():
+    ch = auth_crack.extract_challenges(_ospf_packet())[0]
+    assert ch.verify(OSPF_MD5_KEY) is True
+    assert ch.verify("wrongkey") is False
+    assert ch.verify("") is False
+
+
+def test_ospf_md5_recovered_from_wordlist(tmp_path):
+    wl = tmp_path / "words.txt"
+    wl.write_text("cisco\npassword\n{}\nadmin\n".format(OSPF_MD5_KEY))
+    (challenge, key), = auth_crack.crack_packets([_ospf_packet()], str(wl))
+    assert key == OSPF_MD5_KEY
+
+
+# --------------------------------------------------------------------------- #
+# BGP TCP-MD5
+# --------------------------------------------------------------------------- #
+
+def test_bgp_md5_challenge_is_extracted():
+    (ch,) = auth_crack.extract_challenges(_bgp_packet())
+    assert ch.protocol == "bgp"
+    assert ch.source_ip == "10.55.55.1"
+    assert len(ch.digest) == 16
+
+
+def test_bgp_md5_key_verifies():
+    ch = auth_crack.extract_challenges(_bgp_packet())[0]
+    assert ch.verify(BGP_MD5_KEY) is True
+    assert ch.verify("nope") is False
+
+
+def test_bgp_md5_recovered_from_wordlist(tmp_path):
+    wl = tmp_path / "w.txt"
+    wl.write_text("a\nb\n{}\nc\n".format(BGP_MD5_KEY))
+    (challenge, key), = auth_crack.crack_packets([_bgp_packet()], str(wl))
+    assert key == BGP_MD5_KEY
+
+
+# --------------------------------------------------------------------------- #
+# IS-IS HMAC-MD5
+# --------------------------------------------------------------------------- #
+
+def test_isis_hmac_md5_challenge_is_extracted():
+    (ch,) = auth_crack.extract_challenges(_isis_packet())
+    assert ch.protocol == "isis"
+    assert "HMAC-MD5" in ch.algo_label
+    assert len(ch.digest) == 16
+
+
+def test_isis_hmac_md5_key_verifies():
+    ch = auth_crack.extract_challenges(_isis_packet())[0]
+    assert ch.verify(ISIS_MD5_KEY) is True
+    assert ch.verify("wrong") is False
+
+
+def test_isis_hmac_md5_recovered_from_wordlist(tmp_path):
+    wl = tmp_path / "w.txt"
+    wl.write_text("one\ntwo\n{}\n".format(ISIS_MD5_KEY))
+    (challenge, key), = auth_crack.crack_packets([_isis_packet()], str(wl))
+    assert key == ISIS_MD5_KEY
+
+
+# --------------------------------------------------------------------------- #
+# Dedup + negative
+# --------------------------------------------------------------------------- #
+
+def test_one_challenge_per_speaker():
+    # Two BGP segments from the same peer collapse to a single crack.
+    results = auth_crack.crack_packets([_bgp_packet(), _bgp_packet()], _devnull())
+    assert len(results) == 1
+
+
+def test_non_auth_packet_yields_no_challenges():
+    from scapy.layers.l2 import Ether
+    from scapy.layers.inet import IP, UDP
+    assert auth_crack.extract_challenges(Ether() / IP() / UDP()) == []
+
+
+def _devnull():
+    import os
+    return os.devnull
