@@ -31,6 +31,9 @@ from protocols import bgp
 from protocols.bgp_packet import BGP_PACKET
 from protocols import isis
 from protocols.isis_packet import ISIS_PACKET
+from protocols import glbp
+from protocols.glbp_packet import GLBP_PACKET
+from state import vulnerable_glbp_packets
 
 import colorama
 from colorama import Fore, Back, Style
@@ -88,6 +91,11 @@ def parent_start(packet):
 
                 if not check_if_unique(vulnerable_hsrp_packet, vulnerable_hsrp_packets):
                     vulnerable_hsrp_packets.append(vulnerable_hsrp_packet)
+
+        # GLBP has no scapy layer; match it on its UDP port instead.
+        if (packet.haslayer('UDP') and packet['UDP'].dport == glbp.GLBP_UDP_PORT
+                and 'glbp' in user_var.protocol):
+            glbp.glbp_scan_start(packet)
 
         if packet.haslayer(bgp.BGPOpen) and 'bgp' in user_var.protocol:
             if bgp.detect_if_vulnerable(packet):
@@ -149,5 +157,9 @@ def start_scan():
     for v_packet in vulnerable_isis_packets:
         vulnerable = True
         print(Fore.CYAN + Style.BRIGHT + '[+]Detected a vulnerable IS-IS configuration for {} (system-id {}, L{}, area {})'.format(v_packet.source_ip, v_packet.system_id, v_packet.level, v_packet.area))
+
+    for v_packet in vulnerable_glbp_packets:
+        vulnerable = True
+        print(Fore.CYAN + Style.BRIGHT + '[+]Detected a vulnerable GLBP Active gateway {} (group {}, priority {}, virtual IP {})'.format(v_packet.source_ip, v_packet.group, v_packet.priority, v_packet.virtual_ip))
 
     return vulnerable
