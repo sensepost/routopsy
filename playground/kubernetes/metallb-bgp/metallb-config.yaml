@@ -1,0 +1,41 @@
+# MetalLB BGP-mode configuration for the Routopsy Kubernetes BGP lab.
+#
+# The cluster node (AS 64513) peers with the upstream FRR ToR (AS 64512) at
+# 10.80.80.1 and advertises the LoadBalancer pool over BGP. No peer password is
+# set, so the session is unauthenticated - the default-ish posture Routopsy
+# targets. (Set `password` on the BGPPeer to exercise the MD5 + auth-crack path.)
+---
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: bgp-pool
+  namespace: metallb-system
+spec:
+  # TEST-NET-1 (RFC 5737) - safe, non-routable documentation space. A host range
+  # (not the whole /24) so the first LoadBalancer IP is 192.0.2.1, not the .0
+  # network address.
+  addresses:
+    - 192.0.2.1-192.0.2.250
+  autoAssign: true
+---
+apiVersion: metallb.io/v1beta1
+kind: BGPAdvertisement
+metadata:
+  name: bgp-adv
+  namespace: metallb-system
+spec:
+  ipAddressPools:
+    - bgp-pool
+---
+apiVersion: metallb.io/v1beta2
+kind: BGPPeer
+metadata:
+  name: tor
+  namespace: metallb-system
+spec:
+  myASN: 64513
+  peerASN: 64512
+  peerAddress: 10.80.80.1
+  # Source BGP from the node's address on the lab segment so the ToR's
+  # `neighbor 10.80.80.254` matches.
+  sourceAddress: 10.80.80.254

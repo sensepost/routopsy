@@ -1,0 +1,27 @@
+# Routopsy Kubernetes BGP practice lab — the upstream "ToR" router (containerlab).
+#
+# This is the BGP peer that a bare-metal Kubernetes cluster's load-balancer
+# speaker (MetalLB in BGP mode) peers with to advertise LoadBalancer service
+# IPs. A single FRR router on a shared host bridge (clabk8s); the k3s node is the
+# host itself at 10.80.80.254, so Routopsy — also on the host — sits on the same
+# segment as the BGP session it will later attack.
+#
+# The host bridge must exist before `containerlab deploy`; use ./deploy-fabric.sh,
+# which creates it and gives the host (the k3s node) 10.80.80.254 on the segment.
+name: routopsyk8stor
+
+topology:
+  nodes:
+    tor:
+      kind: frr
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [bgpd]
+      startup-config: tor/frr.conf
+
+    # Shared segment. The node name must match the host bridge deploy-fabric.sh
+    # creates; the k3s node (the host) and Routopsy both live on it.
+    clabk8s:
+      kind: bridge
+
+  links:
+    - endpoints: ["tor:eth1", "clabk8s:eth1"]
