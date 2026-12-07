@@ -1,0 +1,9 @@
+cisco
+password
+admin
+secret
+ospfkey123
+ripkey123
+isiskey123
+bgpkey123
+password12345
