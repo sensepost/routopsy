@@ -5,6 +5,7 @@ load_contrib('bgp')
 
 from netaddr import IPAddress
 from netaddr import IPNetwork
+import ipaddress
 
 import sys
 sys.path.append("..")
@@ -35,6 +36,35 @@ def is_private_asn(asn):
         return False
     return (_PRIV_ASN_16[0] <= asn <= _PRIV_ASN_16[1] or
             _PRIV_ASN_32[0] <= asn <= _PRIV_ASN_32[1])
+
+
+def is_host_route(target):
+    """True if target is a single-host prefix (/32 IPv4, /128 IPv6)."""
+    try:
+        net = ipaddress.ip_network(target, strict=False)
+    except (ValueError, TypeError):
+        return False
+    return net.prefixlen >= net.max_prefixlen
+
+
+def compute_hijack_prefixes(target):
+    """Prefix(es) to advertise to hijack traffic destined for `target`.
+
+    Routers forward by longest-prefix match, so advertising a prefix that is
+    *more specific* than the victim's route steals that traffic regardless of
+    BGP attributes. For a block (e.g. a Kubernetes pod CIDR 10.244.0.0/16, or a
+    MetalLB LoadBalancer pool 192.0.2.0/24) we return the two covering
+    more-specifics one bit longer (/17, /25 ...), which always win.
+
+    For a host route (a /32 LoadBalancer/service VIP) you cannot be more
+    specific, so we return the equal prefix. Winning then depends on BGP
+    best-path selection (shorter AS-path, higher LOCAL_PREF on iBGP, etc.)
+    rather than longest-prefix match -- see is_host_route().
+    """
+    net = ipaddress.ip_network(target, strict=False)
+    if net.prefixlen >= net.max_prefixlen:
+        return [str(net)]
+    return [str(s) for s in net.subnets(prefixlen_diff=1)]
 
 
 def classify_bgp_speaker(asn):
