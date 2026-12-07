@@ -6,7 +6,9 @@ import socket
 import docker_wrapper
 import os
 import re
+import sys
 import pickle
+import auth_crack
 
 from shutil import copyfile
 
@@ -32,6 +34,41 @@ import utility
 import colorama
 from colorama import Fore, Back, Style
 colorama.init(autoreset=True)
+
+def run_crack(interface, pcap, wordlist, count, timeout):
+    """Capture (or load) authenticated packets and crack their keys offline.
+
+    pcap is read if given; otherwise we sniff live on `interface`. Recovered
+    keys are printed; for anything not in the wordlist we emit a John the Ripper
+    line so the work can move to a GPU rig.
+    """
+    from scapy.all import rdpcap, sniff
+
+    if pcap:
+        print(Fore.YELLOW + Style.BRIGHT + '[-]Reading packets from {}'.format(pcap))
+        packets = rdpcap(pcap)
+    else:
+        window = timeout if timeout is not None else 30
+        print(Fore.YELLOW + Style.BRIGHT + '[-]Capturing authenticated packets on {} for {}s (Ctrl-C to stop early)'.format(interface, window))
+        try:
+            packets = sniff(iface=interface, count=(count or 0), timeout=window, store=1)
+        except KeyboardInterrupt:
+            packets = []
+
+    results = auth_crack.crack_packets(packets, wordlist)
+    if not results:
+        print(Fore.YELLOW + Style.BRIGHT + '[-]No crackable authentication found in the captured packets.')
+        return
+
+    for challenge, key in results:
+        header = '[{}] {} - {}'.format(challenge.protocol.upper(), challenge.source_ip, challenge.algo_label)
+        if key is not None:
+            print(Fore.GREEN + Style.BRIGHT + '[+]{}  KEY RECOVERED: {}'.format(header, key))
+        else:
+            print(Fore.RED + Style.BRIGHT + '[-]{}  key not in wordlist'.format(header))
+            if challenge.john:
+                print('     john --format=net-md5 (salt$hash): {}'.format(challenge.john))
+
 
 def main():
 
@@ -306,7 +343,7 @@ if __name__== "__main__":
 
     parser = argparse.ArgumentParser(usage=ascii_art)
 
-    parser.add_argument('--interface', required=True, help='Specify the interface from which the attack will be performed.')
+    parser.add_argument('--interface', required=False, help='Specify the interface from which the attack will be performed. Required for scan/attack and for live --crack; optional when --crack reads a --pcap.')
     parser.add_argument('--count', required=False, help='Number of packets to capture during a scan (default 1, or unlimited when --scan-timeout is set).', default=None)
     parser.add_argument('--scan-timeout', required=False, type=int, default=None, help='Stop the scan after this many seconds even if --count packets have not arrived. Recommended for quiet protocols like BGP, e.g. --scan-timeout 20.')
     parser.add_argument('--attack-count', required=False, help='Specify the duration of a HSRP attack in number of packets to capture.', default=100)
@@ -324,8 +361,31 @@ if __name__== "__main__":
     parser.add_argument('--asn', required=False, type=int, default=None, help='BGP only: local ASN for the weaponised router. Default is the victim\'s observed ASN (iBGP). Set it to the ASN the victim expects from this peer to target an eBGP session.')
     parser.add_argument('--password', required=False, help='Specify the password to setup crypto auth between the protocols.')
     parser.add_argument('--path', required=False, help='Specify the location where config files are stored and read from.', default='/tmp/config')
+    parser.add_argument('--crack', required=False, action='store_true', help='Offline-crack captured protocol authentication against a wordlist. Capture live on --interface, or read a --pcap.')
+    parser.add_argument('--wordlist', required=False, help='Wordlist file to use with --crack.')
+    parser.add_argument('--pcap', required=False, help='Read packets from this pcap for --crack instead of capturing live.')
 
     args = parser.parse_args()
+
+    # --crack is a self-contained mode: it does not need the scan/attack
+    # machinery, a target, or (when reading a pcap) an interface. Handle it
+    # first and exit.
+    if args.crack:
+        if not args.wordlist or not os.path.isfile(args.wordlist):
+            print('Please provide a valid --wordlist for --crack.')
+            sys.exit(1)
+        if not args.pcap and not args.interface:
+            print('For --crack, provide --pcap <file> or --interface <iface> to capture from.')
+            sys.exit(1)
+        if args.pcap and not os.path.isfile(args.pcap):
+            print('The --pcap file provided does not exist.')
+            sys.exit(1)
+        if not args.pcap and not utility.check_if_interface_exists(args.interface):
+            print('The interface provided does not exist')
+            sys.exit(1)
+        run_crack(args.interface, args.pcap, args.wordlist,
+                  int(args.count) if args.count else 0, args.scan_timeout)
+        sys.exit(0)
 
     validate = True
     inject_ip_addresses = []
@@ -342,8 +402,8 @@ if __name__== "__main__":
         validate = False
         print("Please provide an action to perform using the --scan or --attack flags.")
 
-    if not utility.check_if_interface_exists(args.interface):
-        print('The interface provided does not exist')
+    if not args.interface or not utility.check_if_interface_exists(args.interface):
+        print('Please provide a valid --interface for scan/attack.')
         validate = False
     
     if args.attack and not args.target:
