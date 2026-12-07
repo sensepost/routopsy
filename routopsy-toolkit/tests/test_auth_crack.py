@@ -34,6 +34,16 @@ BGP_MD5_FRAME = (
 )
 BGP_MD5_KEY = "bgpkey123"
 
+# --- HSRPv1 MD5 (standby authentication md5 key-string openwall) ------------
+# Real capture from the openwall HSRP-MD5 test set (kholia/my-pcaps), speaker
+# 172.16.40.10; the documented key for this group is "openwall".
+HSRP_MD5_FRAME = (
+    "01005e00000200000c07ac01080045c0004e00000000011104c3ac10280ae000"
+    "000207c107c1003a94a5000010030a6401000000000000000000ac102801041c"
+    "01000000ac10280a00000000117bda86cd987901693a3deff46e1051"
+)
+HSRP_MD5_KEY = "openwall"
+
 # --- IS-IS HMAC-MD5 (isis password md5 isiskey123), hello padding disabled --
 ISIS_MD5_FRAME = (
     "0180c2000015aac1ab8f49b50040fefe03831b01001001000002000000000001000a"
@@ -56,6 +66,11 @@ def _rip_packet():
 def _bgp_packet():
     from scapy.layers.l2 import Ether
     return Ether(bytes.fromhex(BGP_MD5_FRAME))
+
+
+def _hsrp_packet():
+    from scapy.layers.l2 import Ether
+    return Ether(bytes.fromhex(HSRP_MD5_FRAME))
 
 
 def _isis_packet():
@@ -136,6 +151,32 @@ def test_bgp_md5_recovered_from_wordlist(tmp_path):
     wl.write_text("a\nb\n{}\nc\n".format(BGP_MD5_KEY))
     (challenge, key), = auth_crack.crack_packets([_bgp_packet()], str(wl))
     assert key == BGP_MD5_KEY
+
+
+# --------------------------------------------------------------------------- #
+# HSRPv1 MD5
+# --------------------------------------------------------------------------- #
+
+def test_hsrp_md5_challenge_is_extracted():
+    (ch,) = auth_crack.extract_challenges(_hsrp_packet())
+    assert ch.protocol == "hsrp"
+    assert ch.source_ip == "172.16.40.10"
+    assert "MD5" in ch.algo_label
+    assert len(ch.digest) == 16
+
+
+def test_hsrp_md5_key_verifies():
+    ch = auth_crack.extract_challenges(_hsrp_packet())[0]
+    assert ch.verify(HSRP_MD5_KEY) is True
+    assert ch.verify("wrongkey") is False
+    assert ch.verify("") is False
+
+
+def test_hsrp_md5_recovered_from_wordlist(tmp_path):
+    wl = tmp_path / "w.txt"
+    wl.write_text("cisco\npassword\n{}\nadmin\n".format(HSRP_MD5_KEY))
+    (challenge, key), = auth_crack.crack_packets([_hsrp_packet()], str(wl))
+    assert key == HSRP_MD5_KEY
 
 
 # --------------------------------------------------------------------------- #

@@ -238,6 +238,85 @@ def _bgp_challenges(packet):
         "{} -> {}".format(ip.src, ip.dst))]
 
 
+def _hsrp_md5_block(key_bytes):
+    """First MD5 block for the RFC 1828 keyed construction HSRP uses.
+
+    The key is laid into a single 64-byte MD5 block, padded exactly as if the
+    key alone were the whole message (0x80 terminator, bit-length at offset 56).
+    Feeding this block, then the salt, then the key again, and finalising
+    reproduces ``MD5( key_block || salt || key )``.
+    """
+    block = bytearray(64)
+    block[:len(key_bytes)] = key_bytes
+    block[len(key_bytes)] = 0x80
+    struct.pack_into("<I", block, 56, len(key_bytes) * 8)
+    return bytes(block)
+
+
+def _hsrp_challenges(packet):
+    """HSRPv1 MD5 authentication (Cisco, RFC 1828 keyed-MD5).
+
+    A router with ``standby authentication md5`` appends an MD5 authentication
+    TLV (type 4, length 28) after the 20-byte HSRPv1 hello, carrying a 16-byte
+    digest. The digest is keyed-MD5 (RFC 1828) over the 50-byte HSRP payload
+    with its own digest field zeroed::
+
+        salt   = hsrp_payload[:50] with bytes [34:50] (the digest) zeroed
+        digest = MD5( key_block(key) || salt || key )
+
+    where ``key_block`` is the key in a single padded 64-byte MD5 block. The key
+    must fit a single block (<= 55 bytes), matching Cisco / John the Ripper.
+    Validated against the openwall HSRP-MD5 capture (key "openwall").
+    """
+    try:
+        from scapy.layers.inet import UDP
+    except Exception:
+        return []
+    if not packet.haslayer(UDP):
+        return []
+    udp = packet[UDP]
+    if 1985 not in (udp.sport, udp.dport):     # HSRPv1 is UDP/1985
+        return []
+    payload = bytes(udp.payload)
+    if len(payload) < 20 or payload[0] != 0:   # version 0 = HSRPv1
+        return []
+    # Scan the TLVs after the 20-byte hello for the MD5 auth TLV (type 4,
+    # length 28): type(1) len(1) algo(1) pad(1) flags(2) ip(4) keyid(4) md5(16).
+    i = 20
+    md5_off = None
+    while i + 2 <= len(payload):
+        ttype, tlen = payload[i], payload[i + 1]
+        if ttype == 4 and tlen == 28:
+            md5_off = i
+            break
+        if tlen == 0:
+            break
+        i += 2 + tlen
+    if md5_off is None or md5_off + 30 > len(payload):
+        return []
+    dig_off = md5_off + 14                      # skip type,len,algo,pad,flags,ip,keyid
+    digest = payload[dig_off:dig_off + 16]
+    if len(digest) != 16:
+        return []
+    key_id = struct.unpack("!I", payload[md5_off + 10:md5_off + 14])[0]
+
+    salt = bytearray(payload[:md5_off + 30])
+    for k in range(dig_off, dig_off + 16):
+        salt[k] = 0
+    salt = bytes(salt)
+
+    def compute(key):
+        kb = key.encode("utf-8", "ignore")
+        if len(kb) > 55:                        # will not fit one MD5 block
+            return b""
+        return hashlib.md5(_hsrp_md5_block(kb) + salt + kb).digest()
+
+    return [AuthChallenge(
+        "hsrp", _ip_src(packet), "HSRPv1 MD5 (RFC 1828 keyed-MD5)",
+        digest, compute, None,
+        "key-id {}".format(key_id))]
+
+
 def _isis_challenges(packet):
     """IS-IS HMAC-MD5 authentication (RFC 5304).
 
@@ -301,6 +380,7 @@ _EXTRACTORS = [
     _ospf_challenges,
     _rip_challenges,
     _bgp_challenges,
+    _hsrp_challenges,
     _isis_challenges,
 ]
 
