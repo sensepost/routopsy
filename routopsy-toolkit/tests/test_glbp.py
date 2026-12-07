@@ -98,3 +98,27 @@ def test_state_constants_are_distinct():
     states = [glbp.GLBP_STATE_DISABLED, glbp.GLBP_STATE_INIT, glbp.GLBP_STATE_LISTEN,
               glbp.GLBP_STATE_SPEAK, glbp.GLBP_STATE_STANDBY, glbp.GLBP_STATE_ACTIVE]
     assert len(set(states)) == len(states)
+
+
+# --------------------------------------------------------------------------- #
+# Hello interval -> resend gap (ms always converted to seconds)
+# --------------------------------------------------------------------------- #
+
+def _pkt_with_hello(hello_ms):
+    pkt = GLBP_PACKET()
+    pkt.hello_interval = hello_ms
+    return pkt
+
+
+def test_hello_interval_default_is_three_seconds():
+    assert glbp.hello_interval_seconds(_pkt_with_hello(3000)) == 3.0
+
+
+def test_hello_interval_missing_falls_back_to_default():
+    assert glbp.hello_interval_seconds(_pkt_with_hello(None)) == 3.0
+
+
+def test_hello_interval_sub_second_is_not_treated_as_seconds():
+    # Regression: 1000 ms must be 1.0 s, not a 1000 s resend gap.
+    assert glbp.hello_interval_seconds(_pkt_with_hello(1000)) == 1.0
+    assert glbp.hello_interval_seconds(_pkt_with_hello(50)) == 0.05

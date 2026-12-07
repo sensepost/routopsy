@@ -303,12 +303,24 @@ def signal_cleanup_handler(signum, frame):
     exit(0)
 
 
+def hello_interval_seconds(glbp_packet):
+    """Resend gap in seconds from the group's hello interval.
+
+    The GLBP hello interval on the wire is always in milliseconds (Cisco's
+    default is 3000 ms = 3 s; the configurable msec range is 50-60000 ms), so
+    we unconditionally convert ms -> s. (An earlier version only divided when
+    the value was > 1000, which turned any hello <= 1000 ms into a resend gap
+    of that many *seconds* -- the advert would be sent once and the real AVG
+    would reclaim the role.)
+    """
+    return (glbp_packet.hello_interval or 3000) / 1000
+
+
 def send_glbp_packet(glbp_packet, count):
     payload_packet = payload_glbp_packet(glbp_packet)
     prepare_environment(glbp_packet)
 
-    interval = glbp_packet.hello_interval or 3000
-    interval = interval / 1000 if interval > 1000 else interval
+    interval = hello_interval_seconds(glbp_packet)
 
     try:
         if count == 1:
