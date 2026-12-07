@@ -153,6 +153,9 @@ def start_scan():
     for v_packet in vulnerable_bgp_packets:
         vulnerable = True
         print(Fore.CYAN + Style.BRIGHT + '[+]Detected an unauthenticated BGP speaker {} (AS {}, router-id {})'.format(v_packet.source_ip, v_packet.local_as, v_packet.bgp_id))
+        likely_cni, reason = bgp.classify_bgp_speaker(v_packet.local_as)
+        if likely_cni:
+            print(Fore.MAGENTA + Style.BRIGHT + '    [k8s]Likely a Kubernetes/CNI node: {}. Its pod/service/LoadBalancer routes may be hijackable.'.format(reason))
 
     for v_packet in vulnerable_isis_packets:
         vulnerable = True

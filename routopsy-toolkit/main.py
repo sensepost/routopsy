@@ -109,8 +109,11 @@ def _collect_speakers(visibility):
         visibility.add_speaker('isis', p.source_ip, getattr(p, 'authtype', 0) not in (None, 0),
                                'system-id {}, L{}, area {}'.format(p.system_id, p.level, p.area))
     for p in vulnerable_bgp_packets:
-        visibility.add_speaker('bgp', p.source_ip, False,
-                               'AS {}, router-id {}'.format(p.local_as, p.bgp_id))
+        detail = 'AS {}, router-id {}'.format(p.local_as, p.bgp_id)
+        likely_cni, reason = bgp.classify_bgp_speaker(p.local_as)
+        if likely_cni:
+            detail += ' — likely Kubernetes/CNI node ({})'.format(reason)
+        visibility.add_speaker('bgp', p.source_ip, False, detail)
     for p in vulnerable_hsrp_packets:
         visibility.add_speaker('hsrp', p.source_ip, bool(getattr(p, 'authentication', None)),
                                'group {}, vIP {}'.format(p.group, p.virtual_ip))
