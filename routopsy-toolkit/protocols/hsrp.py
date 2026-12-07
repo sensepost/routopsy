@@ -217,10 +217,14 @@ def prepare_environment(hsrp_packet):
     _cleaned = False
 
     netmask = utility.get_interface_netmask(user_var.interface)
-    
-    print('Preparing environment - Adding sub interface 99 to {}'.format(user_var.interface))
-    subprocess.Popen(['ifconfig {}:99 {} netmask {} up'.format(user_var.interface,hsrp_packet.virtual_ip, netmask)], stdout=subprocess.PIPE,
-                        shell=True)
+    # ifconfig is absent on modern (net-tools-less) hosts; use iproute2. The
+    # :99 label keeps the virtual IP as a targeted alias so clean_up() can
+    # flush exactly it without touching the interface's primary address.
+    prefix = ipaddress.IPv4Network('0.0.0.0/{}'.format(netmask)).prefixlen
+
+    print('Preparing environment - Adding virtual IP {} to {} (label {}:99)'.format(hsrp_packet.virtual_ip, user_var.interface, user_var.interface))
+    subprocess.Popen(['ip addr add {}/{} dev {} label {}:99'.format(hsrp_packet.virtual_ip, prefix, user_var.interface, user_var.interface)],
+                        stdout=subprocess.PIPE, shell=True)
 
     if not hsrp_config.ipv4_forward_enabled:
         print('Preparing environment - Enabling IP forwarding')
@@ -272,8 +276,8 @@ def clean_up():
     print('Cleaning up environment - Removing iptable rule to do source NAT on interface {}'.format(user_var.interface))
     utility.iptablesSNAT('remove', user_var)
 
-    print('Cleaning up environment - Removing created interface')
-    subprocess.Popen(['ifconfig {}:99 down'.format(user_var.interface)], stdout=subprocess.PIPE, shell=True)
+    print('Cleaning up environment - Removing the virtual IP (label {}:99)'.format(user_var.interface))
+    subprocess.Popen(['ip addr flush dev {} label {}:99'.format(user_var.interface, user_var.interface)], stdout=subprocess.PIPE, shell=True)
 
 def signal_cleanup_handler(signum, frame):
     print("Signal {} received. Cleaning up before exit...".format(signum))
