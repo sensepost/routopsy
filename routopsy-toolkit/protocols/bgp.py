@@ -93,9 +93,8 @@ def _extract_four_byte_asn(packet):
     """Return the 4-byte ASN from the OPEN's capabilities, if advertised."""
     try:
         for opt in packet[BGPOpen].opt_params:
-            cap = opt
-            while cap is not None and cap.haslayer(BGPCapFourBytesASN):
-                return cap[BGPCapFourBytesASN].asn
+            if opt.haslayer(BGPCapFourBytesASN):
+                return opt[BGPCapFourBytesASN].asn
     except Exception:
         pass
     return None

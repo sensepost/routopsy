@@ -373,6 +373,9 @@ def main():
                         utility.iptablesFILTER("insert", user_var)
                         utility.iptablesSNAT("insert", user_var)
 
+                    # Only DRP attacks peer a weaponised router into the domain,
+                    # so the "reachable" snapshot is taken here. FHRP takeovers
+                    # (HSRP/GLBP/VRRP) learn no routes and intentionally skip it.
                     if visibility is not None:
                         print(Fore.YELLOW + Style.BRIGHT + '[-]Waiting for the weaponised router to converge before snapshotting reachability...')
                         _finalise_report_attack_state(visibility)
