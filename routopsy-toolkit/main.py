@@ -8,7 +8,9 @@ import os
 import re
 import sys
 import pickle
+import time
 import auth_crack
+import report
 
 from shutil import copyfile
 
@@ -91,6 +93,63 @@ def run_crack(interface, pcap, wordlist, count, timeout, john_out=None):
             print(Fore.YELLOW + Style.BRIGHT + '[-]No exportable hashes (IS-IS has no John format).')
 
 
+def _collect_speakers(visibility):
+    """Populate the report's discovered-speaker list from the scan results."""
+    for p in vulnerable_ospf_packets:
+        visibility.add_speaker('ospf', p.source_ip, getattr(p, 'authtype', 0) == 2,
+                               'area {}'.format(p.area_id))
+    for p in vulnerable_rip_packets:
+        visibility.add_speaker('rip', p.source_ip, bool(getattr(p, 'authentication_type', None)),
+                               'RIPv{}'.format(p.version or 2))
+    for p in vulnerable_eigrp_packets:
+        visibility.add_speaker('eigrp', p.source_ip, False, 'AS {}'.format(p.asn))
+    for p in vulnerable_isis_packets:
+        visibility.add_speaker('isis', p.source_ip, getattr(p, 'authtype', 0) not in (None, 0),
+                               'system-id {}, L{}, area {}'.format(p.system_id, p.level, p.area))
+    for p in vulnerable_bgp_packets:
+        visibility.add_speaker('bgp', p.source_ip, False,
+                               'AS {}, router-id {}'.format(p.local_as, p.bgp_id))
+    for p in vulnerable_hsrp_packets:
+        visibility.add_speaker('hsrp', p.source_ip, bool(getattr(p, 'authentication', None)),
+                               'group {}, vIP {}'.format(p.group, p.virtual_ip))
+    for p in vulnerable_vrrp_packets:
+        visibility.add_speaker('vrrp', p.source_ip,
+                               getattr(p, 'authentication_type', 0) not in (None, 0),
+                               'VRID {}, vIP {}'.format(p.virtual_router_id, p.virtual_ip_address))
+
+
+def _finalise_report_attack_state(visibility, converge_timeout=60, poll_interval=5):
+    """Capture reachable (learned) routes + the prefixes now pulled to us.
+
+    The weaponised router needs time to form adjacencies and run SPF before it
+    has learned any routes, so poll ``show ip route`` until it reports learned
+    prefixes (or we give up) rather than relying on a single fixed sleep.
+    """
+    learned = []
+    deadline = time.time() + converge_timeout
+    while True:
+        raw = docker_wrapper.get_learned_routes()
+        if raw:
+            learned = report.parse_frr_routes(raw)
+        if learned or time.time() >= deadline:
+            break
+        time.sleep(poll_interval)
+    if learned:
+        visibility.set_reachable(learned)
+    if user_var.inject:
+        visibility.intercept_mode = 'inject'
+        visibility.set_post_attack(user_var.ipaddress or [])
+    elif user_var.redirect:
+        visibility.intercept_mode = 'redirect'
+        visibility.set_post_attack(user_var.redirectaddresses or [])
+    elif user_var.inject_local:
+        visibility.intercept_mode = 'inject-local'
+        visibility.set_post_attack(user_var.inject_local_ip_addresses or [])
+    elif user_var.redirect_local:
+        visibility.intercept_mode = 'redirect-local'
+        visibility.set_post_attack(user_var.redirect_local_ip_addresses or [])
+
+
 def main():
 
     # cidr, gateway = utility.getMainTableIPV4Routes()
@@ -141,8 +200,18 @@ def main():
             utility.editRoutes(cidr_differences, gateway_differences, "delete")
 
     elif user_var.scan:
+        # Snapshot what the attacker can already reach, before touching anything,
+        # so the report can show what the attack newly exposed.
+        visibility = None
+        if getattr(user_var, 'report', None):
+            visibility = report.VisibilityReport(user_var.interface, user_var.protocol, user_var.target)
+            pre_cidr, _ = utility.getMainTableIPV4Routes()
+            visibility.set_accessible(pre_cidr)
+
         print(Fore.YELLOW + Style.BRIGHT + '[-]Performing a scan on the following protocols: {}'.format(user_var.protocol))
         if vuln_scanner.start_scan():
+            if visibility is not None:
+                _collect_speakers(visibility)
             if 'ospf' in user_var.protocol or 'rip' in user_var.protocol or 'eigrp' in user_var.protocol or 'bgp' in user_var.protocol or 'isis' in user_var.protocol:
                 if not os.path.exists(user_var.path):
                     print(Fore.YELLOW + Style.BRIGHT + "[-]Provided path does not exist.")
@@ -295,6 +364,10 @@ def main():
                         utility.iptablesFILTER("insert", user_var)
                         utility.iptablesSNAT("insert", user_var)
 
+                    if visibility is not None:
+                        print(Fore.YELLOW + Style.BRIGHT + '[-]Waiting for the weaponised router to converge before snapshotting reachability...')
+                        _finalise_report_attack_state(visibility)
+
             if 'hsrp' in user_var.protocol and user_var.attack:
 
                 # FIXME run the HSRP attack
@@ -326,6 +399,11 @@ def main():
 
                     docker_wrapper.stop_and_remove_containers()
                     docker_wrapper.build_and_run_container_vrrp()
+
+        if visibility is not None:
+            report.write_report(visibility, user_var.report)
+            print(Fore.GREEN + Style.BRIGHT + '[+]Wrote network-visibility report to {}'.format(user_var.report))
+
 
 def create_config_path():
     if not os.path.exists(user_var.path):
@@ -386,6 +464,7 @@ if __name__== "__main__":
     parser.add_argument('--wordlist', required=False, help='Wordlist file to use with --crack. Optional if only --john is given.')
     parser.add_argument('--pcap', required=False, help='Read packets from this pcap for --crack instead of capturing live.')
     parser.add_argument('--john', required=False, help='Also write captured auth hashes to this file as John the Ripper lines (net-md5/tcp-md5/hsrp/eigrp) for offline GPU cracking.')
+    parser.add_argument('--report', required=False, help='Write a self-contained HTML network-visibility report to this file (accessible vs reachable vs post-attack networks).')
 
     args = parser.parse_args()
 
@@ -520,5 +599,6 @@ if __name__== "__main__":
         user_var.set_data(args.interface, scan_count, inject_ips, inject_ip_addresses, args.scan, args.attack, protocols, args.path, args.target, redirect_ips, redirect_ip_addresses, args.clean, int(args.attack_count), inject_local_ips, inject_local_ip_addresses, redirect_local_ips, redirect_local_ip_addresses, args.password)
         user_var.scan_timeout = args.scan_timeout
         user_var.asn = args.asn
+        user_var.report = args.report
         main()
 

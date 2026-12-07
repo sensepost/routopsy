@@ -69,6 +69,24 @@ def get_client():
     return _client
 
 
+def get_learned_routes(name='routopsy-frr'):
+    """Return FRR's `show ip route json` output from the weaponised router.
+
+    This is what the router learned over the adjacency -- the networks the
+    routing domain is willing to share with a new peer. Returns the raw JSON
+    string, or '' if the container isn't running / the command fails.
+    """
+    try:
+        container = get_client().containers.get(name)
+        result = container.exec_run(['vtysh', '-c', 'show ip route json'])
+        output = result.output if hasattr(result, 'output') else result[1]
+        if isinstance(output, bytes):
+            output = output.decode('utf-8', 'ignore')
+        return output or ''
+    except Exception:
+        return ''
+
+
 def stop_and_remove_containers():
     for container in get_client().containers.list(all=True):
         if 'routopsy-frr' in container.name:

@@ -20,6 +20,7 @@ class Data:
         self.clean = None
         self.attack_count = None
         self.password = None
+        self.report = None
 
     def set_data(self, interface, count, inject, ipaddress, scan, attack, protocol, path, target, redirect, redirectaddresses, clean, attack_count, inject_local, inject_local_ip_addresses, redirect_local, redirect_local_ip_addresses, password):
         self.interface = interface
