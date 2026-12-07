@@ -30,6 +30,7 @@ wrong offset simply never cracks.
 
 import hashlib
 import hmac
+import struct
 
 # Protocol dissectors must be bound BEFORE any packet is read, or scapy parses
 # the payload as Raw and the extractors never see the protocol layer. Loading
@@ -39,6 +40,7 @@ try:
     from scapy.all import load_contrib
     load_contrib("ospf")
     load_contrib("eigrp")
+    load_contrib("isis")
 except Exception:
     pass
 
@@ -114,17 +116,144 @@ def _ospf_challenges(packet):
         kb = key.encode("utf-8", "ignore")
         return hashlib.md5(message + kb.ljust(16, b"\x00")[:16]).digest()
 
-    john = "$netmd5$" + message.hex() + "$" + digest.hex()
     return [AuthChallenge(
         "ospf", _ip_src(packet), "OSPFv2 keyed-MD5 (RFC 2328-D)",
-        digest, compute, john,
+        digest, compute, None,
         "key-id {}, seq {}".format(o.keyid, o.seq))]
+
+
+def _bgp_challenges(packet):
+    """BGP TCP-MD5 signature (RFC 2385, TCP option kind 19).
+
+    Every segment of an MD5-protected BGP session carries an 18-byte option
+    (kind 19, len 18, 16-byte digest)::
+
+        MD5( tcp_pseudo_header || tcp_header[:20] (checksum zeroed)
+             || segment_data || key )
+
+    where the pseudo-header's TCP length counts header+options+data. The key is
+    appended as-is (no padding). Validated against real FRR BGP segments.
+    """
+    try:
+        from scapy.layers.inet import IP, TCP
+    except Exception:
+        return []
+    if not (packet.haslayer(IP) and packet.haslayer(TCP)):
+        return []
+    raw = bytes(packet[TCP])
+    if len(raw) < 20:
+        return []
+    data_off = (raw[12] >> 4) * 4
+    if data_off < 20 or data_off > len(raw):
+        return []
+    # Walk the TCP options for kind 19 (MD5 signature).
+    opts = raw[20:data_off]
+    i = 0
+    digest = None
+    while i < len(opts):
+        kind = opts[i]
+        if kind == 0:          # End of options
+            break
+        if kind == 1:          # NOP
+            i += 1
+            continue
+        if i + 1 >= len(opts):
+            break
+        length = opts[i + 1]
+        if length < 2:
+            break
+        if kind == 19 and length == 18:
+            digest = opts[i + 2:i + 18]
+            break
+        i += length
+    if digest is None or len(digest) != 16:
+        return []
+
+    ip = packet[IP]
+    data = raw[data_off:]
+    hdr20 = bytearray(raw[:20])
+    hdr20[16] = 0              # zero the TCP checksum
+    hdr20[17] = 0
+    try:
+        src = bytes(int(x) for x in ip.src.split("."))
+        dst = bytes(int(x) for x in ip.dst.split("."))
+    except (ValueError, AttributeError):
+        return []
+    pseudo = struct.pack("!4s4sBBH", src, dst, 0, 6, len(raw))
+    message = pseudo + bytes(hdr20) + data
+
+    def compute(key):
+        return hashlib.md5(message + key.encode("utf-8", "ignore")).digest()
+
+    return [AuthChallenge(
+        "bgp", ip.src, "BGP TCP-MD5 (RFC 2385)",
+        digest, compute, None,
+        "{} -> {}".format(ip.src, ip.dst))]
+
+
+def _isis_challenges(packet):
+    """IS-IS HMAC-MD5 authentication (RFC 5304).
+
+    The Authentication TLV (type 10) with authtype 54 carries a 16-byte
+    HMAC-MD5 over the *entire* PDU (padding included) with the auth value field
+    zeroed::
+
+        HMAC-MD5( key, PDU_with_auth_value_zeroed )
+
+    Validated against a real FRR IS-IS hello.
+    """
+    try:
+        from scapy.contrib.isis import ISIS_CommonHdr, ISIS_AuthenticationTlv
+        from scapy.contrib.isis import ISIS_IpInterfaceAddressTlv
+    except Exception:
+        return []
+    if not packet.haslayer(ISIS_CommonHdr):
+        return []
+    isis = packet[ISIS_CommonHdr]
+    if not isis.haslayer(ISIS_AuthenticationTlv):
+        return []
+    auth = isis[ISIS_AuthenticationTlv]
+    if getattr(auth, "authtype", None) != 54:      # 54 = HMAC-MD5
+        return []
+    authval = bytes(auth.password)
+    if len(authval) != 16:
+        return []
+
+    pdu = bytearray(bytes(isis))
+    offset = pdu.find(authval)
+    if offset < 0:
+        return []
+    for k in range(16):
+        pdu[offset + k] = 0
+    message = bytes(pdu)
+
+    def compute(key):
+        return hmac.new(key.encode("utf-8", "ignore"), message,
+                        hashlib.md5).digest()
+
+    # IS-IS rides on L2, so there is no IP layer; prefer the advertised
+    # interface address, else fall back to the source MAC.
+    source = None
+    if isis.haslayer(ISIS_IpInterfaceAddressTlv):
+        try:
+            source = isis[ISIS_IpInterfaceAddressTlv].addresses[0]
+        except Exception:
+            source = None
+    if source is None:
+        source = getattr(packet, "src", "?")
+
+    return [AuthChallenge(
+        "isis", source, "IS-IS HMAC-MD5 (RFC 5304)",
+        authval, compute, None,
+        "pdu-type {}".format(isis.pdutype))]
 
 
 # Registry of extractors. Protocols are added here as each is implemented and
 # validated against a real capture.
 _EXTRACTORS = [
     _ospf_challenges,
+    _bgp_challenges,
+    _isis_challenges,
 ]
 
 
@@ -145,11 +274,16 @@ def extract_challenges(packet):
 # --------------------------------------------------------------------------- #
 
 def _dedupe(challenges):
-    """Collapse identical challenges (same protocol, source, digest)."""
+    """One challenge per (protocol, speaker).
+
+    The key is per-speaker, not per-packet: a BGP session or OSPF/IS-IS speaker
+    emits many authenticated packets with different digests but the *same* key,
+    so cracking the first is enough -- keep it and drop the rest.
+    """
     seen = set()
     unique = []
     for c in challenges:
-        fingerprint = (c.protocol, c.source_ip, bytes(c.digest))
+        fingerprint = (c.protocol, c.source_ip)
         if fingerprint in seen:
             continue
         seen.add(fingerprint)
