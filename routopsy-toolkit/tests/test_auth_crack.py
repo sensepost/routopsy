@@ -44,6 +44,18 @@ HSRP_MD5_FRAME = (
 )
 HSRP_MD5_KEY = "openwall"
 
+# --- EIGRP MD5 (Cisco, key "password12345") ---------------------------------
+# Real Cisco EIGRP hello from the kholia/my-pcaps EIGRP test set, speaker
+# 172.16.12.1. The frame carries parameter/version TLVs after the auth TLV,
+# which the MD5 does NOT cover -- a good regression against including them.
+EIGRP_MD5_FRAME = (
+    "01005e00000aaabbcc000a00080045c000640000000002581f67ac100c01e000"
+    "000a020598e30000000000000000000000000000002a00020028000200100000"
+    "00010000000000000000000000001a42aaf8ebe2f766100ea1fa05a5fa550001"
+    "000c010001000000000f0004000805000300"
+)
+EIGRP_MD5_KEY = "password12345"
+
 # --- IS-IS HMAC-MD5 (isis password md5 isiskey123), hello padding disabled --
 ISIS_MD5_FRAME = (
     "0180c2000015aac1ab8f49b50040fefe03831b01001001000002000000000001000a"
@@ -71,6 +83,11 @@ def _bgp_packet():
 def _hsrp_packet():
     from scapy.layers.l2 import Ether
     return Ether(bytes.fromhex(HSRP_MD5_FRAME))
+
+
+def _eigrp_packet():
+    from scapy.layers.l2 import Ether
+    return Ether(bytes.fromhex(EIGRP_MD5_FRAME))
 
 
 def _isis_packet():
@@ -177,6 +194,32 @@ def test_hsrp_md5_recovered_from_wordlist(tmp_path):
     wl.write_text("cisco\npassword\n{}\nadmin\n".format(HSRP_MD5_KEY))
     (challenge, key), = auth_crack.crack_packets([_hsrp_packet()], str(wl))
     assert key == HSRP_MD5_KEY
+
+
+# --------------------------------------------------------------------------- #
+# EIGRP MD5
+# --------------------------------------------------------------------------- #
+
+def test_eigrp_md5_challenge_is_extracted():
+    (ch,) = auth_crack.extract_challenges(_eigrp_packet())
+    assert ch.protocol == "eigrp"
+    assert ch.source_ip == "172.16.12.1"
+    assert "MD5" in ch.algo_label
+    assert len(ch.digest) == 16
+
+
+def test_eigrp_md5_key_verifies():
+    ch = auth_crack.extract_challenges(_eigrp_packet())[0]
+    assert ch.verify(EIGRP_MD5_KEY) is True
+    assert ch.verify("wrongkey") is False
+    assert ch.verify("") is False
+
+
+def test_eigrp_md5_recovered_from_wordlist(tmp_path):
+    wl = tmp_path / "w.txt"
+    wl.write_text("cisco\npassword\n{}\nadmin\n".format(EIGRP_MD5_KEY))
+    (challenge, key), = auth_crack.crack_packets([_eigrp_packet()], str(wl))
+    assert key == EIGRP_MD5_KEY
 
 
 # --------------------------------------------------------------------------- #

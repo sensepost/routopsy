@@ -317,6 +317,82 @@ def _hsrp_challenges(packet):
         "key-id {}".format(key_id))]
 
 
+def _eigrp_challenges(packet):
+    """EIGRP MD5 authentication (Cisco, IP protocol 88).
+
+    An EIGRP packet with MD5 authentication carries an Authentication TLV
+    (type 0x0002, auth-type 0x0002 = MD5) whose last 16 bytes are the digest.
+    Cisco computes it as plain keyed-MD5 over the packet header and the
+    authentication TLV (up to the digest field), with the key spliced in where
+    the digest sits::
+
+        salt   = eigrp_packet[:digest_off], EIGRP header checksum zeroed
+        digest = MD5( salt || key || zeropad(key, 16) )
+
+    where the key is zero-padded up to a minimum of 16 bytes (longer keys are
+    used as-is). TLVs that follow the authentication TLV (hello parameters,
+    software version, routes) are *not* covered -- confirmed by real captures
+    whose on-wire digest matches the construction above despite trailing TLVs
+    being present. Construction verified against John the Ripper's
+    eigrp_fmt_plug known-answer vectors and two real Cisco EIGRP captures
+    (key "password12345").
+    """
+    try:
+        from scapy.layers.inet import IP
+    except Exception:
+        return []
+    if not packet.haslayer(IP):
+        return []
+    ip = packet[IP]
+    if getattr(ip, "proto", None) != 88:        # 88 = EIGRP
+        return []
+    payload = bytes(ip.payload)
+    if len(payload) < 20 or payload[0] != 2:    # EIGRP version 2
+        return []
+    # Walk the TLVs after the 20-byte header for the authentication TLV.
+    i = 20
+    auth_off = auth_len = None
+    while i + 4 <= len(payload):
+        ttype = (payload[i] << 8) | payload[i + 1]
+        tlen = (payload[i + 2] << 8) | payload[i + 3]
+        if tlen < 4:
+            break
+        if ttype == 0x0002:                     # authentication TLV
+            auth_off, auth_len = i, tlen
+            break
+        i += tlen
+    if auth_off is None or auth_off + auth_len > len(payload):
+        return []
+    # auth-type 0x0002 = MD5, auth-length field gives the digest size.
+    if (payload[auth_off + 4] << 8) | payload[auth_off + 5] != 0x0002:
+        return []
+    dig_len = (payload[auth_off + 6] << 8) | payload[auth_off + 7]
+    if dig_len != 16:
+        return []
+    dig_off = auth_off + auth_len - dig_len
+    digest = payload[dig_off:dig_off + 16]
+    if len(digest) != 16:
+        return []
+    key_id = struct.unpack("!I", payload[auth_off + 8:auth_off + 12])[0]
+
+    salt = bytearray(payload[:dig_off])
+    salt[2] = 0                                 # EIGRP header checksum is
+    salt[3] = 0                                 # zeroed before hashing
+    salt = bytes(salt)
+
+    def compute(key):
+        kb = key.encode("utf-8", "ignore")
+        buf = salt + kb
+        if len(kb) < 16:
+            buf += b"\x00" * (16 - len(kb))
+        return hashlib.md5(buf).digest()
+
+    return [AuthChallenge(
+        "eigrp", ip.src, "EIGRP MD5 (Cisco keyed-MD5)",
+        digest, compute, None,
+        "key-id {}".format(key_id))]
+
+
 def _isis_challenges(packet):
     """IS-IS HMAC-MD5 authentication (RFC 5304).
 
@@ -381,6 +457,7 @@ _EXTRACTORS = [
     _rip_challenges,
     _bgp_challenges,
     _hsrp_challenges,
+    _eigrp_challenges,
     _isis_challenges,
 ]
 
