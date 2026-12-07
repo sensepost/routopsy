@@ -84,9 +84,52 @@ sudo .venv/bin/python main.py --interface <iface> [options]
 | `--password <pass>` | Password for protocols using crypto/plaintext auth. |
 | `--path <dir>` | Where generated router configs are read/written (default `/tmp/config`). |
 | `--clean` | Tear down containers, iptables rules and blackhole routes. |
+| `--crack` | Offline-crack captured authentication (see below). Self-contained mode. |
+| `--wordlist <file>` | Wordlist for `--crack`. Optional if only exporting with `--john`. |
+| `--pcap <file>` | Crack packets from this pcap instead of capturing live. |
+| `--john <file>` | Also write captured hashes as John the Ripper lines for GPU cracking. |
 
 Passing any of `--inject`, `--redirect`, `--inject-local` or `--redirect-local`
 implies `--scan --attack`.
+
+## Offline authentication cracking
+
+The scanner only weaponises *unauthenticated* speakers — a speaker using
+cryptographic authentication is reported but skipped, because injecting needs
+the key. `--crack` recovers that key offline: it captures the authenticated
+packets (live on `--interface`, or from `--pcap`), recomputes each protocol's
+keyed digest for every word in `--wordlist`, and prints the ones it recovers.
+Feed a recovered key back into the matching attack with `--password` to inject
+into the session the scanner had to skip.
+
+| Protocol | Authentication | Construction |
+|----------|----------------|--------------|
+| OSPFv2 | keyed-MD5 (RFC 2328-D) | `MD5(packet ‖ key₁₆)` |
+| RIPv2  | keyed-MD5 (RFC 2082)   | `MD5(datagram[:-16] ‖ key₁₆)` |
+| IS-IS  | HMAC-MD5 (RFC 5304)    | `HMAC-MD5(key, PDU)` |
+| BGP    | TCP-MD5 (RFC 2385)     | `MD5(pseudohdr ‖ segment ‖ key)` |
+| HSRPv1 | MD5 (RFC 1828)         | `MD5(keyblock ‖ salt ‖ key)` |
+| EIGRP  | MD5 (Cisco)            | `MD5(packet ‖ key, zero-padded ≥16)` |
+
+```bash
+# Live: capture authenticated traffic on an interface and crack it
+sudo .venv/bin/python main.py --crack --interface eth0 --wordlist rockyou.txt --scan-timeout 25
+
+# Offline: crack a pcap you already have
+sudo .venv/bin/python main.py --crack --pcap capture.pcap --wordlist rockyou.txt
+```
+
+For a key that isn't in your wordlist, export the hashes to a GPU rig with
+`--john`. The lines use the John the Ripper "jumbo" formats `net-md5`
+(OSPF/RIP), `tcp-md5` (BGP), `hsrp` and `eigrp` (IS-IS has no John format):
+
+```bash
+sudo .venv/bin/python main.py --crack --pcap capture.pcap --john hashes.txt
+john --format=net-md5 --wordlist=rockyou.txt hashes.txt
+```
+
+A ready-made practice lab with authenticated OSPF/RIP/IS-IS/BGP speakers is in
+[`../playground/containerlab/auth-cracking`](../playground/containerlab/auth-cracking).
 
 ### Example
 

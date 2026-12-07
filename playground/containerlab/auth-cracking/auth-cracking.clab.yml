@@ -1,0 +1,59 @@
+# Routopsy auth-cracking practice lab (containerlab)
+#
+# Authenticated routing speakers on one shared L2 segment (host bridge
+# clabcrack) so you can capture their keyed-MD5 / HMAC traffic and recover the
+# keys offline with `main.py --crack`.
+#
+#   ospf  10.99.99.1  OSPFv2 keyed-MD5   (key ospfkey123)
+#   rip   10.99.99.2  RIPv2  keyed-MD5   (key ripkey123)
+#   isis  10.99.99.3  IS-IS  HMAC-MD5    (key isiskey123)
+#   bgp1  10.99.99.4  \ iBGP TCP-MD5 peers (key bgpkey123)
+#   bgp2  10.99.99.5  /
+#
+# The three IGP speakers multicast their hellos, so the host sniffs them
+# straight off the bridge. The BGP peers talk unicast to each other, so their
+# TCP-MD5 segments are captured inside a peer's namespace (see WALKTHROUGH.md).
+#
+# The host bridge must exist before `containerlab deploy`; use ./deploy.sh,
+# which also disables multicast snooping so the IGP hellos flood to the host.
+name: routopsycrack
+
+topology:
+  nodes:
+    ospf:
+      kind: frr
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [ospfd]
+      startup-config: ospf/frr.conf
+    rip:
+      kind: frr
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [ripd]
+      startup-config: rip/frr.conf
+    isis:
+      kind: frr
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [isisd]
+      startup-config: isis/frr.conf
+    bgp1:
+      kind: frr
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [bgpd]
+      startup-config: bgp1/frr.conf
+    bgp2:
+      kind: frr
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [bgpd]
+      startup-config: bgp2/frr.conf
+
+    # Shared broadcast segment. The node name must match the host bridge that
+    # deploy.sh creates. Bridge-side endpoint names must be unique.
+    clabcrack:
+      kind: bridge
+
+  links:
+    - endpoints: ["ospf:eth1", "clabcrack:eth1"]
+    - endpoints: ["rip:eth1", "clabcrack:eth2"]
+    - endpoints: ["isis:eth1", "clabcrack:eth3"]
+    - endpoints: ["bgp1:eth1", "clabcrack:eth4"]
+    - endpoints: ["bgp2:eth1", "clabcrack:eth5"]
