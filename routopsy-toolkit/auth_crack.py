@@ -122,6 +122,53 @@ def _ospf_challenges(packet):
         "key-id {}, seq {}".format(o.keyid, o.seq))]
 
 
+def _rip_challenges(packet):
+    """RIPv2 keyed-MD5 authentication (RFC 2082).
+
+    An MD5-authenticated RIPv2 datagram carries an authentication header as its
+    first entry (AFI 0xFFFF, auth-type 0x0003) and a 16-byte MD5 digest in a
+    trailer (AFI 0xFFFF, auth-type 0x0001) at the very end of the UDP payload.
+    The digest is computed by first substituting the key (padded to 16 bytes)
+    into the trailer's digest field, then MD5-ing the whole datagram::
+
+        MD5( rip_datagram[:-16]  ||  key_padded_to_16_bytes )
+
+    Validated against real FRR RIPv2 responses captured in the auth lab.
+    """
+    try:
+        from scapy.layers.inet import UDP
+    except Exception:
+        return []
+    if not packet.haslayer(UDP):
+        return []
+    udp = packet[UDP]
+    if 520 not in (udp.sport, udp.dport):
+        return []
+    payload = bytes(udp.payload)
+    # command (1=request, 2=response), version 2, then the auth header entry:
+    # AFI 0xFFFF, auth-type 0x0003 (keyed MD5). Need room for the 16-byte trailer.
+    if len(payload) < 24 + 20:
+        return []
+    if payload[1] != 2:                       # RIP version 2
+        return []
+    if payload[4:6] != b"\xff\xff" or payload[6:8] != b"\x00\x03":
+        return []
+    digest = payload[-16:]
+    if len(digest) != 16:
+        return []
+    message = payload[:-16]
+    key_id = payload[9]
+
+    def compute(key):
+        kb = key.encode("utf-8", "ignore")
+        return hashlib.md5(message + kb.ljust(16, b"\x00")[:16]).digest()
+
+    return [AuthChallenge(
+        "rip", _ip_src(packet), "RIPv2 keyed-MD5 (RFC 2082)",
+        digest, compute, None,
+        "key-id {}".format(key_id))]
+
+
 def _bgp_challenges(packet):
     """BGP TCP-MD5 signature (RFC 2385, TCP option kind 19).
 
@@ -252,6 +299,7 @@ def _isis_challenges(packet):
 # validated against a real capture.
 _EXTRACTORS = [
     _ospf_challenges,
+    _rip_challenges,
     _bgp_challenges,
     _isis_challenges,
 ]
