@@ -9,8 +9,8 @@ load_contrib('isis')
 import sys
 sys.path.append("..")
 
-from state import user_var
-import utility
+from routopsy.state import user_var
+from routopsy import utility
 
 
 def _get_hello(packet):

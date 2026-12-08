@@ -5,7 +5,7 @@ containerlab auth labs, with a key we set ourselves. A wrong digest
 construction simply never matches, so these double as correctness tests for the
 crypto.
 """
-import auth_crack
+from routopsy import auth_crack
 
 
 # --- OSPFv2 keyed-MD5 (message-digest-key 1 md5 ospfkey123) -----------------

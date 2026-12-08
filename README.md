@@ -21,13 +21,13 @@ Routopsy must run on **Linux as root** with a running **Docker** daemon.
 
 ```bash
 # system build/runtime deps (Debian/Ubuntu/Kali)
-sudo apt install -y python3 python3-venv gcc python3-dev iptables docker.io
+sudo apt install -y gcc python3-dev iptables docker.io
 
+# install uv (https://docs.astral.sh/uv/getting-started/installation/), then:
 cd routopsy-toolkit
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+uv sync
 
-sudo .venv/bin/python main.py --interface <iface> --protocol ospf --scan
+sudo -E uv run routopsy --interface <iface> --protocol ospf --scan
 ```
 
 See [`routopsy-toolkit/README.md`](routopsy-toolkit/README.md) for the full

@@ -1,5 +1,5 @@
 """Tests for the cluster-aware BGP recon heuristics (Phase 1)."""
-from protocols import bgp
+from routopsy.protocols import bgp
 
 
 # --------------------------------------------------------------------------- #

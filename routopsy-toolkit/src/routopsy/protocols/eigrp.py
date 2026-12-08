@@ -1,8 +1,8 @@
 import sys
 sys.path.append("..")
-import protocol_parser
-from state import user_var
-import utility
+from routopsy import protocol_parser
+from routopsy.state import user_var
+from routopsy import utility
 
 def detect_if_vulnerable(packet):
     if packet.haslayer('EIGRPAuthData'):

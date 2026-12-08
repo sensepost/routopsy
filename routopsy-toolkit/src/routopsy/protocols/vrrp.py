@@ -2,9 +2,9 @@ from scapy.all import *
 import sys
 import subprocess
 sys.path.append("..")
-import protocol_parser
-from protocols.vrrp_packet import VRRP_PACKET
-from state import user_var
+from routopsy import protocol_parser
+from routopsy.protocols.vrrp_packet import VRRP_PACKET
+from routopsy.state import user_var
 
 docker_image = 'osixia/keepalived:2.0.19'
 docker_capabilities = ['NET_ADMIN', 'NET_RAW', 'SYS_ADMIN']

@@ -6,8 +6,8 @@ the containerlab GLBP lab) so it can't drift silently.
 """
 import struct
 
-from protocols import glbp
-from protocols.glbp_packet import GLBP_PACKET
+from routopsy.protocols import glbp
+from routopsy.protocols.glbp_packet import GLBP_PACKET
 
 
 def _build_pdu(group=1, owner=b"\xaa\xbb\xcc\xdd\xee\xff", state=0x20,

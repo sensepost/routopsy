@@ -5,7 +5,7 @@ import ipaddress
 import re
 import socket
 import netaddr
-from state import user_var
+from routopsy.state import user_var
 
 #This will keep a dictionary for all protocols and their equivalent filter in scapy.
 #protocols = {'ospf':89, 'eigrp':88, 'vrrp':112}

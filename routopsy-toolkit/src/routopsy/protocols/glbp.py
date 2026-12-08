@@ -17,9 +17,9 @@ Byte layouts are validated against tshark's GLBP dissector in the containerlab
 GLBP lab (see playground/containerlab/glbp).
 """
 from scapy.all import Ether, IP, UDP, sendp
-from state import user_var
-from state import vulnerable_glbp_packets
-from state import hsrp_config  # reuse the host forwarding/gateway state tracker
+from routopsy.state import user_var
+from routopsy.state import vulnerable_glbp_packets
+from routopsy.state import hsrp_config  # reuse the host forwarding/gateway state tracker
 import ipaddress
 import signal
 import socket
@@ -28,9 +28,9 @@ import subprocess
 
 import sys
 sys.path.append("..")
-import utility
-import protocol_parser
-from protocols.glbp_packet import GLBP_PACKET
+from routopsy import utility
+from routopsy import protocol_parser
+from routopsy.protocols.glbp_packet import GLBP_PACKET
 
 GLBP_UDP_PORT = 3222
 GLBP_MCAST_V4 = '224.0.0.102'

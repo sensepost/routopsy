@@ -1,4 +1,4 @@
-from data import Data as user_var
+from routopsy.data import Data as user_var
 
 # HSRP Configuration/State
 

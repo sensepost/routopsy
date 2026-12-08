@@ -6,34 +6,34 @@ from scapy.contrib.ospf import OSPF_Hdr, OSPF_Hello, OSPF_LLS_Hdr, OSPF_DBDesc, 
 
 load_contrib('ospf')
 
-import protocol_parser
-from state import user_var
-from state import vulnerable_eigrp_packets
-from state import vulnerable_hsrp_packets
-from state import vulnerable_ospf_packets
-from state import vulnerable_rip_packets
-from state import vulnerable_vrrp_packets
-from state import vulnerable_bgp_packets
-from state import vulnerable_isis_packets
-from utility import protocols
+from routopsy import protocol_parser
+from routopsy.state import user_var
+from routopsy.state import vulnerable_eigrp_packets
+from routopsy.state import vulnerable_hsrp_packets
+from routopsy.state import vulnerable_ospf_packets
+from routopsy.state import vulnerable_rip_packets
+from routopsy.state import vulnerable_vrrp_packets
+from routopsy.state import vulnerable_bgp_packets
+from routopsy.state import vulnerable_isis_packets
+from routopsy.utility import protocols
 
-from protocols import hsrp
-from protocols.hsrp_packet import HSRP_PACKET
-from protocols import vrrp
-from protocols.vrrp_packet import VRRP_PACKET
-from protocols import ospf
-from protocols.ospf_packet import OSPF_PACKET
-from protocols import eigrp
-from protocols.eigrp_packet import EIGRP_PACKET
-from protocols import rip
-from protocols.rip_packet import RIP_PACKET
-from protocols import bgp
-from protocols.bgp_packet import BGP_PACKET
-from protocols import isis
-from protocols.isis_packet import ISIS_PACKET
-from protocols import glbp
-from protocols.glbp_packet import GLBP_PACKET
-from state import vulnerable_glbp_packets
+from routopsy.protocols import hsrp
+from routopsy.protocols.hsrp_packet import HSRP_PACKET
+from routopsy.protocols import vrrp
+from routopsy.protocols.vrrp_packet import VRRP_PACKET
+from routopsy.protocols import ospf
+from routopsy.protocols.ospf_packet import OSPF_PACKET
+from routopsy.protocols import eigrp
+from routopsy.protocols.eigrp_packet import EIGRP_PACKET
+from routopsy.protocols import rip
+from routopsy.protocols.rip_packet import RIP_PACKET
+from routopsy.protocols import bgp
+from routopsy.protocols.bgp_packet import BGP_PACKET
+from routopsy.protocols import isis
+from routopsy.protocols.isis_packet import ISIS_PACKET
+from routopsy.protocols import glbp
+from routopsy.protocols.glbp_packet import GLBP_PACKET
+from routopsy.state import vulnerable_glbp_packets
 
 import colorama
 from colorama import Fore, Back, Style

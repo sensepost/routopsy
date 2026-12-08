@@ -10,11 +10,11 @@ from netaddr import IPNetwork
 import sys
 sys.path.append("..")
 
-import protocol_parser
-from state import user_var
-import utility
+from routopsy import protocol_parser
+from routopsy.state import user_var
+from routopsy import utility
 
-import docker_wrapper
+from routopsy import docker_wrapper
 
 def detect_if_vulnerable(packet):
     if packet[OSPF_Hdr].type == 1 and packet[OSPF_Hdr].authtype == 0:
