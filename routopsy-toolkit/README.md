@@ -32,14 +32,13 @@ attacks (no Linux routing stack, `iptables`, or host networking).
 - Docker (daemon running; the user running Routopsy must reach the socket)
 - Python 3.8+ (verified on 3.12 and 3.14)
 
-`netifaces` is a C extension with no prebuilt wheels, so a build toolchain is
-needed to install it.
+All Python dependencies are pure-Python wheels, so no build toolchain is needed.
 
 ### Debian / Ubuntu / Kali
 
 ```bash
 sudo apt update
-sudo apt install -y gcc python3-dev iptables docker.io docker-cli
+sudo apt install -y iptables docker.io docker-cli
 ```
 
 > On Debian 13 (trixie) the `docker.io` package ships only the daemon — install
@@ -58,8 +57,8 @@ uv sync            # creates .venv and installs the exact locked dependencies
 ```
 
 This also installs a `routopsy` console command into the environment. Dependencies
-are pinned in [`pyproject.toml`](pyproject.toml) / `uv.lock` (netifaces 0.11.0,
-scapy 2.8.0, netaddr 1.3.0, docker 7.2.0, pyroute2 0.9.7, colorama 0.4.6).
+are pinned in [`pyproject.toml`](pyproject.toml) / `uv.lock` (scapy 2.8.0,
+netaddr 1.3.0, docker 7.2.0, pyroute2 0.9.7, colorama 0.4.6).
 
 Prefer pip? `pip install .` from `routopsy-toolkit/` works too.
 
