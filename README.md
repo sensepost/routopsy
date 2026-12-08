@@ -12,7 +12,7 @@ Black Hat USA 2020 talk: [Routopsy – Hacking Routing with Routers](https://sen
 | Path | What it is |
 |------|------------|
 | [`routopsy-toolkit/`](routopsy-toolkit) | The main tool — scanner + weaponised virtual router. See its [README](routopsy-toolkit/README.md). |
-| [`playground/`](playground) | Deliberately vulnerable DRP/FHRP labs to practise against. See its [README](playground/README.md). |
+| [`playground/`](playground) | Deliberately vulnerable containerlab labs (OSPF/RIP/EIGRP/IS-IS/BGP, FHRP, VXLAN, k8s BGP) to practise against. See its [README](playground/README.md). |
 | [`bgp_inject/`](bgp_inject) | C tooling to inject BGP routes on Kubernetes nodes running Calico. |
 
 ## Quick start
