@@ -21,7 +21,7 @@ Routopsy must run on **Linux as root** with a running **Docker** daemon.
 
 ```bash
 # system build/runtime deps (Debian/Ubuntu/Kali)
-sudo apt install -y gcc python3-dev iptables docker.io
+sudo apt install -y iptables docker.io
 
 # install uv (https://docs.astral.sh/uv/getting-started/installation/), then:
 cd routopsy-toolkit

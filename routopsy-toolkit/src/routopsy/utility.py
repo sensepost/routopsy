@@ -1,4 +1,3 @@
-import netifaces
 import subprocess
 from pyroute2 import IPRoute
 import ipaddress
@@ -16,14 +15,35 @@ ip_cidr_regex = r'^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]
 ip_regex = r'^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5]))$'
 
 
+def _first_ipv4_addr(interface_name):
+    """Return the first IPv4 (address, prefixlen) on an interface via pyroute2.
+
+    Replaces netifaces (unmaintained C-ext); pyroute2 is already a dependency.
+    """
+    with IPRoute() as ip:
+        idx = ip.link_lookup(ifname=interface_name)
+        if not idx:
+            raise ValueError('interface {} not found'.format(interface_name))
+        addrs = ip.get_addr(index=idx[0], family=socket.AF_INET)
+    if not addrs:
+        raise ValueError('interface {} has no IPv4 address'.format(interface_name))
+    return addrs[0].get_attr('IFA_ADDRESS'), addrs[0]['prefixlen']
+
 def get_ip_address_from_interface(interface_name):
-    return netifaces.ifaddresses(interface_name)[netifaces.AF_INET][0]['addr']
+    return _first_ipv4_addr(interface_name)[0]
 
 def get_mac_address_from_interface(interface_name):
-    return netifaces.ifaddresses(interface_name)[netifaces.AF_LINK][0]['addr']
+    with IPRoute() as ip:
+        idx = ip.link_lookup(ifname=interface_name)
+        if not idx:
+            raise ValueError('interface {} not found'.format(interface_name))
+        link = ip.get_links(idx[0])[0]
+    return link.get_attr('IFLA_ADDRESS')
 
 def get_ip_netmask_from_interface(interface_name):
-    return netifaces.ifaddresses(interface_name)[netifaces.AF_INET][0]['netmask']
+    # netifaces returned a dotted netmask (e.g. 255.255.255.0); keep that shape.
+    prefixlen = _first_ipv4_addr(interface_name)[1]
+    return str(ipaddress.IPv4Network('0.0.0.0/{}'.format(prefixlen)).netmask)
 
 def netmask_to_cidr(netmask):
     return netaddr.IPAddress(netmask).netmask_bits()
@@ -206,11 +226,8 @@ def check_if_valid_ipaddress(ip):
         return False
 
 def check_if_interface_exists(interface_name):
-    exists = False
-    for name in netifaces.interfaces():
-        if interface_name == name:
-            exists = True
-    return exists
+    with IPRoute() as ip:
+        return bool(ip.link_lookup(ifname=interface_name))
 
 def compare_routing_tables(cidr, gateway, cidr2, gateway2):
 
@@ -234,9 +251,4 @@ def extract_hashes_from_ettercap_output():
 
 
 def get_interface_netmask(interface):
-    return netifaces.ifaddresses(interface)[netifaces.AF_INET][0]['netmask']
-
-def check_if_interface_exists(interface):
-    if interface in netifaces.interfaces():
-        return True
-    return False
+    return get_ip_netmask_from_interface(interface)
