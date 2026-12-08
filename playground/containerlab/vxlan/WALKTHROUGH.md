@@ -2,10 +2,12 @@
 
 A **flood-and-learn VXLAN** overlay with a routing protocol riding it — the
 pattern behind most site-to-site overlay tunnels, and the scenario the Routopsy
-VXLAN track attacks. **Phase 0** stands it up and proves the overlay, the
+VXLAN track attacks. This lab stands it up and proves the overlay, the
 data-plane MAC learning, the OSPF adjacency *across* the overlay, and
-end-to-end reachability. The attack itself (a rogue VTEP that FDB-poisons onto
-the segment and then hijacks the routing) is a later phase.
+end-to-end reachability — the ground truth the attack relies on. The attack
+itself (a rogue VTEP that FDB-poisons onto the segment and then hijacks the
+routing) is shipped: see **[VXLAN overlay hijacking](https://github.com/sensepost/routopsy/wiki/VXLAN-Overlay)**
+for the `--vxlan-scan` → `--vxlan-inject` → `--vxlan-connect` chain.
 
 ```
    client 192.168.10.0/24                     DC/ESXi 192.168.20.0/24
@@ -53,7 +55,7 @@ sudo docker exec clab-routopsyvxlan-r1 bridge fdb show dev vxlan100
 
 That learned entry is the whole point of the track: the kernel wrote it from
 received VXLAN traffic, keyed only on VNI + port — it does **not** verify the
-outer source IP (the basis of the data-plane hijack in a later phase).
+outer source IP (the basis of the data-plane hijack the attack track automates).
 
 ## 3. Confirm OSPF adjacency across the overlay
 
@@ -85,13 +87,17 @@ sudo docker exec clab-routopsyvxlan-r1 vtysh -c "show ip route ospf"
 sudo docker exec clab-routopsyvxlan-host1 ping -c3 192.168.20.11
 ```
 
-## What a later phase attacks
+## What the attack track does
 
 A rogue VTEP that can reach r1/r2 on UDP 4789 with the right VNI can FDB-poison
 its way onto `10.123.123.0/24` (the kernel accepts its VXLAN packets without
 checking the source), then join this OSPF adjacency and inject a more-specific
-(e.g. `192.168.20.123/32`) to steal the DC traffic — the end-to-end chain the
-track automates.
+(e.g. `192.168.20.123/32`) to steal the DC traffic. Routopsy automates that
+end-to-end: `--vxlan-scan` finds the VNI, `--vxlan-inject` gets the foothold and
+poisons the FDB, and `--vxlan-connect` stands up a kernel VTEP so the normal
+`--scan`/`--attack` engine peers OSPF/BGP across the overlay and injects. See the
+**[VXLAN overlay hijacking](https://github.com/sensepost/routopsy/wiki/VXLAN-Overlay)**
+wiki page for the full workflow.
 
 ## Tear down
 
