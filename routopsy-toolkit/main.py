@@ -95,6 +95,58 @@ def run_crack(interface, pcap, wordlist, count, timeout, john_out=None):
             print(Fore.YELLOW + Style.BRIGHT + '[-]No exportable hashes (IS-IS has no John format).')
 
 
+def run_vxlan_scan(interface, target, overlay, vni_spec, ports, timeout):
+    """Self-contained VXLAN overlay recon: sweep a VTEP's VNIs and report hits.
+
+    A VTEP decapsulates any VXLAN packet whose VNI it serves without checking the
+    outer source IP, so an encapsulated ARP probe that draws a re-encapsulated
+    reply both confirms the VNI and leaks overlay IP/MACs behind the tunnel.
+    """
+    from protocols import vxlan
+
+    try:
+        vnis = vxlan.parse_vni_range(vni_spec)
+    except ValueError as exc:
+        print(Fore.RED + Style.BRIGHT + '[-]Bad --vxlan-vni range: {}'.format(exc))
+        sys.exit(1)
+
+    print(Fore.YELLOW + Style.BRIGHT +
+          '[-]VXLAN recon against {} - {} VNI(s) on port(s) {} via {}'.format(
+              target, len(vnis), ','.join(str(p) for p in ports), interface))
+    if overlay:
+        print(Fore.YELLOW + Style.BRIGHT + '[-]Probing overlay subnet {}'.format(overlay))
+    else:
+        print(Fore.YELLOW + Style.BRIGHT +
+              '[-]No --vxlan-overlay given; replies are less likely without a '
+              'real overlay target to ARP for.')
+
+    def _progress(vni, port, hits):
+        if hits:
+            print(Fore.GREEN + Style.BRIGHT +
+                  '[+]VNI {} LIVE on udp/{}'.format(vni, port))
+
+    results = vxlan.scan(target, vnis, overlay, interface, ports=ports, timeout=timeout,
+                         progress=_progress)
+
+    if not results:
+        print(Fore.YELLOW + Style.BRIGHT +
+              '[-]No VNIs responded. The VTEP may serve a different range, use a '
+              'different port, or filter the probe source.')
+        return
+
+    print(Fore.GREEN + Style.BRIGHT + '\n[+]Discovered {} live VNI(s):'.format(len(results)))
+    for vni in sorted(results):
+        hits = results[vni]
+        print(Fore.GREEN + Style.BRIGHT + '    VNI {}:'.format(vni))
+        overlay_hosts = sorted({(h['inner_src_ip'], h['inner_src_mac'])
+                                for h in hits if h['inner_src_ip']})
+        if overlay_hosts:
+            for ip_addr, mac in overlay_hosts:
+                print('        overlay host {} ({})'.format(ip_addr, mac))
+        else:
+            print('        (confirmed live; no overlay host IP/MAC leaked in the reply)')
+
+
 def _collect_speakers(visibility):
     """Populate the report's discovered-speaker list from the scan results."""
     for p in vulnerable_ospf_packets:
@@ -483,8 +535,32 @@ if __name__== "__main__":
     parser.add_argument('--pcap', required=False, help='Read packets from this pcap for --crack instead of capturing live.')
     parser.add_argument('--john', required=False, help='Also write captured auth hashes to this file as John the Ripper lines (net-md5/tcp-md5/hsrp/eigrp) for offline GPU cracking.')
     parser.add_argument('--report', required=False, help='Write a self-contained HTML network-visibility report to this file (accessible vs reachable vs post-attack networks).')
+    parser.add_argument('--vxlan-scan', required=False, metavar='VTEP_IP', help='VXLAN recon (self-contained): enumerate which VNIs a target VTEP serves by sweeping it with encapsulated ARP probes. Needs --interface. Pair with --vxlan-overlay for the best chance of leaking overlay hosts.')
+    parser.add_argument('--vxlan-overlay', required=False, metavar='CIDR', help='Overlay subnet expected behind the VTEP (e.g. 10.123.123.0/24); Routopsy ARPs for likely hosts in it to confirm VNIs and leak overlay IP/MACs.')
+    parser.add_argument('--vxlan-vni', required=False, default='1-100', metavar='RANGE', help='VNI range to sweep for --vxlan-scan. Comma/range syntax, e.g. "5000" or "1-100,9000-9003". Default 1-100.')
+    parser.add_argument('--vxlan-port', required=False, metavar='PORT', help='UDP port(s) to probe for --vxlan-scan (comma-separated). Default probes both 4789 and 8472.')
 
     args = parser.parse_args()
+
+    # --vxlan-scan is a self-contained recon mode: it drives raw probes on an
+    # interface and needs none of the scan/attack machinery. Handle and exit.
+    if args.vxlan_scan:
+        if not args.interface or not utility.check_if_interface_exists(args.interface):
+            print('Please provide a valid --interface for --vxlan-scan.')
+            sys.exit(1)
+        if args.vxlan_port:
+            try:
+                ports = [int(p) for p in str(args.vxlan_port).split(',') if p.strip()]
+            except ValueError:
+                print('--vxlan-port must be comma-separated port numbers.')
+                sys.exit(1)
+        else:
+            from protocols import vxlan as _vxlan
+            ports = [_vxlan.VXLAN_DEFAULT_PORT, _vxlan.VXLAN_LINUX_PORT]
+        run_vxlan_scan(args.interface, args.vxlan_scan, args.vxlan_overlay,
+                       args.vxlan_vni, ports,
+                       float(args.scan_timeout) if args.scan_timeout else 2.0)
+        sys.exit(0)
 
     # --crack is a self-contained mode: it does not need the scan/attack
     # machinery, a target, or (when reading a pcap) an interface. Handle it
