@@ -1,0 +1,80 @@
+# Routopsy VXLAN overlay practice lab (containerlab)
+#
+# A flood-and-learn VXLAN overlay (NO EVPN / no control plane for the tunnel):
+# two VTEP routers stretch an L2 segment (VNI 5000) across an IP underlay, and
+# run **OSPF over that overlay** -- the "site-to-site VXLAN with a routing
+# protocol riding it" pattern. A client sits behind r1 and a "DC" host behind
+# r2; their traffic crosses the overlay via the OSPF route.
+#
+# This is the scenario the VXLAN track attacks: a rogue VTEP that FDB-poisons
+# its way onto the VNI-5000 segment can then join this OSPF adjacency and inject
+# a more-specific to steal the DC traffic. Phase 0 just stands it up and proves
+# the overlay + FDB learning + OSPF adjacency + end-to-end reachability.
+#
+# Use ./deploy.sh (loads the vxlan module, deploys) and ./destroy.sh.
+#
+#   client 192.168.10.0/24         DC/ESXi 192.168.20.0/24
+#     host1 .11                          host2 .11
+#        |                                   |
+#       r1 (VTEP) === underlay 172.31.31.0/30 === r2 (VTEP)
+#        |          VXLAN VNI 5000 (UDP 4789)      |
+#        +----- overlay L2 10.123.123.0/24 --------+
+#                 r1 .1  <--- OSPF --->  r2 .2
+name: routopsyvxlan
+
+topology:
+  nodes:
+    r1:
+      kind: frr
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [ospfd]
+      startup-config: r1/frr.conf
+      exec:
+        - ip addr add 172.31.31.1/30 dev eth1
+        - ip link set eth1 up
+        - ip addr add 192.168.10.1/24 dev eth2
+        - ip link set eth2 up
+        - ip link add br-ovl type bridge
+        - ip link add vxlan100 type vxlan id 5000 local 172.31.31.1 remote 172.31.31.2 dstport 4789 dev eth1
+        - ip link set vxlan100 master br-ovl
+        - ip link set vxlan100 up
+        - ip link set br-ovl up
+        - ip addr add 10.123.123.1/24 dev br-ovl
+
+    r2:
+      kind: frr
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [ospfd]
+      startup-config: r2/frr.conf
+      exec:
+        - ip addr add 172.31.31.2/30 dev eth1
+        - ip link set eth1 up
+        - ip addr add 192.168.20.1/24 dev eth2
+        - ip link set eth2 up
+        - ip link add br-ovl type bridge
+        - ip link add vxlan100 type vxlan id 5000 local 172.31.31.2 remote 172.31.31.1 dstport 4789 dev eth1
+        - ip link set vxlan100 master br-ovl
+        - ip link set vxlan100 up
+        - ip link set br-ovl up
+        - ip addr add 10.123.123.2/24 dev br-ovl
+
+    host1:
+      kind: linux
+      image: praqma/network-multitool:latest
+      exec:
+        - ip addr add 192.168.10.11/24 dev eth1
+        - ip link set eth1 up
+        - ip route replace default via 192.168.10.1
+
+    host2:
+      kind: linux
+      image: praqma/network-multitool:latest
+      exec:
+        - ip addr add 192.168.20.11/24 dev eth1
+        - ip link set eth1 up
+        - ip route replace default via 192.168.20.1
+
+  links:
+    - endpoints: ["r1:eth1", "r2:eth1"]      # underlay (VXLAN transport)
+    - endpoints: ["r1:eth2", "host1:eth1"]   # client segment
+    - endpoints: ["r2:eth2", "host2:eth1"]   # DC/ESXi segment
