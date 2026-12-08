@@ -277,3 +277,77 @@ def test_sniff_overlay_filters_by_vni(monkeypatch):
 
     seen = vxlan.sniff_overlay('172.31.31.1', 'eth0', timeout=0, vni=9999)
     assert seen == []
+
+
+# --- Phase 3: kernel VTEP plumbing -------------------------------------------
+
+def test_vtep_interface_name():
+    assert vxlan.vtep_interface_name(5000) == 'vxlan5000'
+    assert vxlan.vtep_interface_name('42') == 'vxlan42'
+    # 24-bit max still fits Linux's 15-char IFNAMSIZ limit.
+    assert len(vxlan.vtep_interface_name(16777215)) <= 15
+
+
+def test_build_vtep_commands_full():
+    cmds = vxlan.build_vtep_commands(5000, '192.168.100.175', 'eth0',
+                                     local_ip='10.123.123.66/24', port=4789)
+    assert cmds[0] == ['ip', 'link', 'add', 'vxlan5000', 'type', 'vxlan',
+                       'id', '5000', 'remote', '192.168.100.175',
+                       'dstport', '4789', 'dev', 'eth0']
+    assert cmds[1] == ['ip', 'link', 'set', 'vxlan5000', 'up']
+    assert cmds[2] == ['ip', 'addr', 'add', '10.123.123.66/24', 'dev', 'vxlan5000']
+
+
+def test_build_vtep_commands_without_local_ip():
+    cmds = vxlan.build_vtep_commands(7, '10.0.0.1', 'ens3')
+    assert len(cmds) == 2  # no addr-add step
+    assert all('addr' not in argv for argv in cmds)
+    assert cmds[0][-1] == 'ens3'
+    assert 'dstport' in cmds[0] and cmds[0][cmds[0].index('dstport') + 1] == '4789'
+
+
+def test_build_vtep_commands_custom_name_and_port():
+    cmds = vxlan.build_vtep_commands(9000, '10.0.0.9', 'eth1', port=8472, name='ovl0')
+    assert cmds[0][3] == 'ovl0'
+    assert cmds[0][cmds[0].index('dstport') + 1] == '8472'
+    assert cmds[1] == ['ip', 'link', 'set', 'ovl0', 'up']
+
+
+def test_build_vtep_teardown_command():
+    assert vxlan.build_vtep_teardown_command('vxlan5000') == ['ip', 'link', 'del', 'vxlan5000']
+
+
+def test_bring_up_vtep_runs_commands_in_order():
+    calls = []
+    name = vxlan.bring_up_vtep(5000, '192.168.100.175', 'eth0',
+                               local_ip='10.123.123.66/24',
+                               runner=lambda argv: calls.append(argv))
+    assert name == 'vxlan5000'
+    assert [c[:3] for c in calls] == [
+        ['ip', 'link', 'add'],
+        ['ip', 'link', 'set'],
+        ['ip', 'addr', 'add'],
+    ]
+
+
+def test_bring_up_vtep_cleans_up_on_failure():
+    calls = []
+
+    def flaky(argv):
+        calls.append(argv)
+        # Fail on the "set ... up" step, after the link was added.
+        if argv[:3] == ['ip', 'link', 'set']:
+            raise RuntimeError('boom')
+
+    with pytest.raises(RuntimeError):
+        vxlan.bring_up_vtep(5000, '10.0.0.1', 'eth0', runner=flaky)
+    # The last call must be the teardown so no half-created link is left behind.
+    assert calls[-1] == ['ip', 'link', 'del', 'vxlan5000']
+
+
+def test_tear_down_vtep_returns_bool():
+    assert vxlan.tear_down_vtep('vxlan5000', runner=lambda argv: None) is True
+
+    def boom(argv):
+        raise RuntimeError('no such device')
+    assert vxlan.tear_down_vtep('vxlan5000', runner=boom) is False
