@@ -52,6 +52,27 @@ def test_overlay_targets_host_route():
     assert src == '10.0.0.5'
 
 
+# --- random_unicast_mac ------------------------------------------------------
+
+def _is_unicast(mac):
+    first = int(mac.split(':')[0], 16)
+    return (first & 0x01) == 0  # group bit clear == unicast
+
+def test_random_unicast_mac_is_unicast_and_local():
+    for _ in range(200):
+        mac = vxlan.random_unicast_mac()
+        first = int(mac.split(':')[0], 16)
+        assert first & 0x01 == 0, 'group/multicast bit set: ' + mac
+        assert first & 0x02 == 0x02, 'locally-administered bit clear: ' + mac
+
+def test_build_probe_default_src_mac_is_unicast():
+    # Real VTEPs/bridges reject ARP with a multicast sender MAC (caught on a
+    # physical MikroTik), so the auto-generated probe MAC must be unicast.
+    for _ in range(50):
+        pkt = vxlan.build_probe('172.31.31.1', 5000, '10.123.123.1', '10.123.123.253')
+        assert _is_unicast(pkt[VXLAN].payload[ARP].hwsrc)
+
+
 # --- build_probe -------------------------------------------------------------
 
 def test_build_probe_structure_and_vni_flag():

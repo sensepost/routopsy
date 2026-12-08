@@ -18,10 +18,11 @@ minimal and aimed at a single authorised target during an engagement.
 """
 
 from scapy.all import (
-    Ether, IP, UDP, ARP, VXLAN, RandMAC, RandShort, AsyncSniffer, sendp, conf,
+    Ether, IP, UDP, ARP, VXLAN, RandShort, AsyncSniffer, sendp, conf,
 )
 
 import ipaddress
+import random
 
 import sys
 sys.path.append("..")
@@ -35,6 +36,20 @@ VXLAN_LINUX_PORT = 8472
 VXLAN_FLAG_VNI_VALID = 0x08
 
 BROADCAST_MAC = 'ff:ff:ff:ff:ff:ff'
+
+
+def random_unicast_mac():
+    """Return a random locally-administered *unicast* MAC.
+
+    scapy's RandMAC() can set the least-significant bit of the first octet (the
+    group bit), producing a multicast address. Real VTEPs and Linux/RouterOS
+    bridges silently reject ARP whose sender hardware address is multicast and
+    never learn it, so a probe built with such a MAC draws no reply. We force
+    the first octet to 0x02: group bit clear (unicast), locally-administered bit
+    set. Verified against a physical MikroTik hAP ac3 (RouterOS 7.21), which
+    only answered once the sender MAC was unicast.
+    """
+    return '02:%02x:%02x:%02x:%02x:%02x' % tuple(random.randint(0, 255) for _ in range(5))
 
 
 def parse_vni_range(spec):
@@ -98,7 +113,7 @@ def build_probe(target_ip, vni, overlay_target_ip, overlay_src_ip,
     responder's overlay IP/MAC.
     """
     if src_mac is None:
-        src_mac = str(RandMAC())
+        src_mac = random_unicast_mac()
     outer = IP(dst=target_ip) / UDP(sport=RandShort(), dport=port)
     vxlan = VXLAN(vni=vni, flags=VXLAN_FLAG_VNI_VALID)
     inner = (Ether(src=src_mac, dst=BROADCAST_MAC) /
@@ -151,7 +166,7 @@ def scan_vni(target_ip, vni, overlay_targets, overlay_src, iface,
     sniffer = AsyncSniffer(iface=iface, filter=bpf, store=True)
     sniffer.start()
 
-    src_mac = str(RandMAC())
+    src_mac = random_unicast_mac()
     probes = [build_probe(target_ip, vni, tgt, overlay_src, port=port, src_mac=src_mac)
               for tgt in overlay_targets]
     # sendp at L2 so our chosen inner frame is transmitted verbatim; Scapy fills
