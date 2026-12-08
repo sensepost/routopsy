@@ -1,15 +1,15 @@
 import docker
 import os
-import protocols.vrrp as vrrp
-from state import user_var
+import routopsy.protocols.vrrp as vrrp
+from routopsy.state import user_var
 
-from state import vulnerable_eigrp_packets
-from state import vulnerable_hsrp_packets
-from state import vulnerable_ospf_packets
-from state import vulnerable_rip_packets
-from state import vulnerable_vrrp_packets
-from state import vulnerable_bgp_packets
-from state import vulnerable_isis_packets
+from routopsy.state import vulnerable_eigrp_packets
+from routopsy.state import vulnerable_hsrp_packets
+from routopsy.state import vulnerable_ospf_packets
+from routopsy.state import vulnerable_rip_packets
+from routopsy.state import vulnerable_vrrp_packets
+from routopsy.state import vulnerable_bgp_packets
+from routopsy.state import vulnerable_isis_packets
 
 import time
 

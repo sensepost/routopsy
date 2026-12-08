@@ -10,11 +10,11 @@ import ipaddress
 import sys
 sys.path.append("..")
 
-import protocol_parser
-from state import user_var
-import utility
+from routopsy import protocol_parser
+from routopsy.state import user_var
+from routopsy import utility
 
-import docker_wrapper
+from routopsy import docker_wrapper
 
 # BGP speaks over TCP/179. AS_TRANS (23456) is used in the 2-byte my_as field
 # when the real ASN is 4 bytes and carried in a capability instead.

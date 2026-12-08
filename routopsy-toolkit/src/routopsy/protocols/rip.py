@@ -1,8 +1,8 @@
 import sys
 sys.path.append("..")
-import protocol_parser
-import utility
-from state import user_var
+from routopsy import protocol_parser
+from routopsy import utility
+from routopsy.state import user_var
 
 
 def detect_if_vulnerable(packet):

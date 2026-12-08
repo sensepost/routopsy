@@ -31,7 +31,7 @@ remains as an alternative for VRRP without containerlab.
   <https://containerlab.dev/install/>. It is not bundled here; it installs a
   system binary, so run the installer yourself and review it first.
 - Routopsy set up in [`../../routopsy-toolkit`](../../routopsy-toolkit)
-  (`python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`).
+  (`cd ../../routopsy-toolkit && uv sync`).
 
 The FRR routers use the containerlab FRR image
 (`quay.io/frrouting/frr:containerlab-10.7.1`), pulled automatically on first

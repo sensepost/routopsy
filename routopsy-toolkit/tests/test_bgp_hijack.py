@@ -1,5 +1,5 @@
 """Tests for the more-specific BGP hijack helpers (Phase 2)."""
-from protocols import bgp
+from routopsy.protocols import bgp
 
 
 # --------------------------------------------------------------------------- #

@@ -1,6 +1,6 @@
 """Small pure-logic unit tests."""
-import utility
-from protocols import isis
+from routopsy import utility
+from routopsy.protocols import isis
 
 
 def test_netmask_to_cidr():

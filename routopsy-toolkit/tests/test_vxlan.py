@@ -3,10 +3,8 @@ import sys
 
 import pytest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'protocols'))
 
-from protocols import vxlan
+from routopsy.protocols import vxlan
 from scapy.all import Ether, IP, UDP, ARP, ICMP, VXLAN
 
 

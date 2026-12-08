@@ -1,39 +1,42 @@
 import argparse
 import ipaddress
-import netifaces
-import vuln_scanner
+from routopsy import vuln_scanner
 import socket
-import docker_wrapper
+from routopsy import docker_wrapper
 import os
 import re
 import sys
 import pickle
 import time
-import auth_crack
-import report
+from routopsy import auth_crack
+from routopsy import report
 
 from shutil import copyfile
 
-from state import user_var
-from state import vulnerable_eigrp_packets
-from state import vulnerable_hsrp_packets
-from state import vulnerable_ospf_packets
-from state import vulnerable_rip_packets
-from state import vulnerable_vrrp_packets
-from state import vulnerable_bgp_packets
-from state import vulnerable_isis_packets
-from state import routing_table
+# The FRR `daemons` toggle file ships as package data; resolve it relative to
+# this module so routopsy works when installed (not just run from its own dir).
+_DAEMONS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'daemons')
 
-from protocols import hsrp
-from protocols import vrrp
-from protocols import ospf
-from protocols import eigrp
-from protocols import rip
-from protocols import bgp
-from protocols import isis
-from protocols import glbp
-from state import vulnerable_glbp_packets
-import utility
+from routopsy.state import user_var
+from routopsy.state import vulnerable_eigrp_packets
+from routopsy.state import vulnerable_hsrp_packets
+from routopsy.state import vulnerable_ospf_packets
+from routopsy.state import vulnerable_rip_packets
+from routopsy.state import vulnerable_vrrp_packets
+from routopsy.state import vulnerable_bgp_packets
+from routopsy.state import vulnerable_isis_packets
+from routopsy.state import routing_table
+
+from routopsy.protocols import hsrp
+from routopsy.protocols import vrrp
+from routopsy.protocols import ospf
+from routopsy.protocols import eigrp
+from routopsy.protocols import rip
+from routopsy.protocols import bgp
+from routopsy.protocols import isis
+from routopsy.protocols import glbp
+from routopsy.state import vulnerable_glbp_packets
+from routopsy import utility
 
 import colorama
 from colorama import Fore, Back, Style
@@ -102,7 +105,7 @@ def run_vxlan_scan(interface, target, overlay, vni_spec, ports, timeout):
     outer source IP, so an encapsulated ARP probe that draws a re-encapsulated
     reply both confirms the VNI and leaks overlay IP/MACs behind the tunnel.
     """
-    from protocols import vxlan
+    from routopsy.protocols import vxlan
 
     try:
         vnis = vxlan.parse_vni_range(vni_spec)
@@ -156,7 +159,7 @@ def run_vxlan_inject(interface, target, vni_spec, overlay, port, reach_ip,
     poisons the victim FDB so overlay traffic floods back to us, and optionally
     sniffs that flooded traffic.
     """
-    from protocols import vxlan
+    from routopsy.protocols import vxlan
 
     try:
         vnis = vxlan.parse_vni_range(vni_spec)
@@ -237,7 +240,7 @@ def run_vxlan_connect(interface, target, vni_spec, port, local_ip, disconnect):
     victim VNI, giving the host a real interface on the overlay so Routopsy's
     normal --scan/--attack engine can peer a routing protocol over it.
     """
-    from protocols import vxlan
+    from routopsy.protocols import vxlan
 
     try:
         vnis = vxlan.parse_vni_range(vni_spec)
@@ -422,7 +425,7 @@ def main():
                         return
 
                 try:
-                    copyfile('daemons', '{}/daemons'.format(user_var.path))
+                    copyfile(_DAEMONS_FILE, '{}/daemons'.format(user_var.path))
                     print(Fore.YELLOW + Style.BRIGHT + '[-]Copied daemons file to {}'.format(user_var.path))
                 except Exception:
                     print('Could not copy over daemons, please look at {}'.format(user_var.path))
@@ -623,7 +626,7 @@ def create_config_path():
             return False
     return True
 
-if __name__== "__main__":
+def cli():
 
     ascii_art = '''\n
   MMMMMMMMMMMMMMMNmdhhhhdmNMMMMMMMMMMMMMMM
@@ -701,7 +704,7 @@ if __name__== "__main__":
                 print('--vxlan-port must be comma-separated port numbers.')
                 sys.exit(1)
         else:
-            from protocols import vxlan as _vxlan
+            from routopsy.protocols import vxlan as _vxlan
             ports = [_vxlan.VXLAN_DEFAULT_PORT, _vxlan.VXLAN_LINUX_PORT]
         run_vxlan_scan(args.interface, args.vxlan_scan, args.vxlan_overlay,
                        args.vxlan_vni, ports,
@@ -721,7 +724,7 @@ if __name__== "__main__":
                 print('--vxlan-port must be a port number.')
                 sys.exit(1)
         else:
-            from protocols import vxlan as _vxlan
+            from routopsy.protocols import vxlan as _vxlan
             inject_port = _vxlan.VXLAN_DEFAULT_PORT
         run_vxlan_inject(args.interface, args.vxlan_inject, args.vxlan_vni,
                          args.vxlan_overlay, inject_port, args.vxlan_reach,
@@ -744,7 +747,7 @@ if __name__== "__main__":
                 print('--vxlan-port must be a port number.')
                 sys.exit(1)
         else:
-            from protocols import vxlan as _vxlan
+            from routopsy.protocols import vxlan as _vxlan
             connect_port = _vxlan.VXLAN_DEFAULT_PORT
         run_vxlan_connect(args.interface, args.vxlan_connect, args.vxlan_vni,
                           connect_port, args.vxlan_local_ip, args.vxlan_disconnect)
@@ -907,4 +910,8 @@ if __name__== "__main__":
         user_var.asn = args.asn
         user_var.report = args.report
         main()
+
+
+if __name__ == "__main__":
+    cli()
 

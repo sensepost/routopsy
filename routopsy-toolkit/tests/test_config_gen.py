@@ -5,15 +5,15 @@ needing a live interface — the interface/gateway lookups are stubbed.
 """
 import pytest
 
-import utility
-from state import user_var
+from routopsy import utility
+from routopsy.state import user_var
 
-from protocols import ospf, eigrp, rip, bgp, isis
-from protocols.ospf_packet import OSPF_PACKET
-from protocols.eigrp_packet import EIGRP_PACKET
-from protocols.rip_packet import RIP_PACKET
-from protocols.bgp_packet import BGP_PACKET
-from protocols.isis_packet import ISIS_PACKET
+from routopsy.protocols import ospf, eigrp, rip, bgp, isis
+from routopsy.protocols.ospf_packet import OSPF_PACKET
+from routopsy.protocols.eigrp_packet import EIGRP_PACKET
+from routopsy.protocols.rip_packet import RIP_PACKET
+from routopsy.protocols.bgp_packet import BGP_PACKET
+from routopsy.protocols.isis_packet import ISIS_PACKET
 
 OUR_IP = "10.0.0.254"
 

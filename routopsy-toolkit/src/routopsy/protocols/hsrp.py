@@ -2,19 +2,19 @@ from scapy.all import *
 from scapy.layers.inet import IP
 from scapy.layers.l2 import Ether
 from scapy.layers.hsrp import *
-from state import user_var
-from state import vulnerable_hsrp_packets
-from state import hsrp_config
+from routopsy.state import user_var
+from routopsy.state import vulnerable_hsrp_packets
+from routopsy.state import hsrp_config
 import time
 import subprocess
 import signal
 
 import sys
 sys.path.append("..")
-import utility 
-import protocol_parser
+from routopsy import utility 
+from routopsy import protocol_parser
 import ipaddress
-from protocols.hsrp_packet import HSRP_PACKET
+from routopsy.protocols.hsrp_packet import HSRP_PACKET
 
 # The HSRP attack rewrites the host's default route, enables forwarding, adds a
 # sub-interface and an SNAT rule. If the process is interrupted before cleanup,

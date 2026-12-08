@@ -1,5 +1,5 @@
 """Tests for the network-visibility report (pure stdlib, no scapy/Docker)."""
-import report
+from routopsy import report
 
 
 # --------------------------------------------------------------------------- #
