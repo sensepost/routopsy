@@ -281,11 +281,11 @@ def run_vxlan_connect(interface, target, vni_spec, port, local_ip, disconnect):
         ifname, ' with {}'.format(local_ip) if local_ip else ''))
     print(Fore.CYAN + Style.BRIGHT +
           '[+]Now peer a routing protocol over the overlay, e.g.:\n'
-          '      sudo PYTHONPATH=$PWD python main.py --scan --attack '
+          '      sudo -E uv run routopsy --scan --attack '
           '--protocol ospf --interface {} --target <overlay-neighbour> '
           '--inject <prefix>\n'
           '    When done, tear it down:\n'
-          '      sudo PYTHONPATH=$PWD python main.py --vxlan-connect {} '
+          '      sudo -E uv run routopsy --vxlan-connect {} '
           '--vxlan-vni {} --vxlan-disconnect'.format(ifname, target, vni))
 
 
