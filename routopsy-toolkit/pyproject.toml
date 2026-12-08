@@ -15,7 +15,7 @@ dependencies = [
     "colorama==0.4.6",
 ]
 
-[project.optional-dependencies]
+[dependency-groups]
 dev = ["pytest==8.3.4"]
 
 [project.scripts]

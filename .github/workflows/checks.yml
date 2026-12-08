@@ -22,7 +22,7 @@ jobs:
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y gcc python3-dev iptables
       - name: Install project (locked)
-        run: uv sync --locked --extra dev --python ${{ matrix.python-version }}
+        run: uv sync --locked --python ${{ matrix.python-version }}
       - name: Console entry point works
         run: uv run routopsy --help
       - name: Run checks
