@@ -94,6 +94,78 @@ def test_build_hello_tlv_is_28_bytes_and_round_trips():
     assert parsed['hello_interval'] == 3000
 
 
+def _active_packet(authentication=None):
+    pkt = GLBP_PACKET()
+    pkt.set_data('aa:bb:cc:dd:ee:ff', '10.71.71.2', '01:00:5e:00:00:66',
+                 glbp.GLBP_MCAST_V4, 1, 'aa:bb:cc:dd:ee:ff',
+                 glbp.GLBP_STATE_ACTIVE, 100, 3000, 10000, '10.71.71.100',
+                 authentication, True)
+    return pkt
+
+
+def _build_payload(pkt, priority, monkeypatch=None):
+    # build_payload() stamps our interface MAC into the owner-id field, which
+    # needs a real NIC; stub it so the test runs anywhere (incl. CI).
+    orig = glbp._owner_id_bytes
+    glbp._owner_id_bytes = lambda _iface: b'\x11\x22\x33\x44\x55\x66'
+    try:
+        return glbp.build_payload(pkt, priority)
+    finally:
+        glbp._owner_id_bytes = orig
+
+
+def test_glbp_auth_password_selection():
+    # No password anywhere -> nothing to echo.
+    assert glbp.glbp_auth_password(_active_packet(None)) is None
+    # Sniffed cleartext string is echoed back.
+    assert glbp.glbp_auth_password(_active_packet('cisco')) == 'cisco'
+    # MD5 marker is never a usable cleartext string.
+    assert glbp.glbp_auth_password(_active_packet('<md5>')) is None
+
+
+def test_build_auth_tlv_round_trips():
+    tlv = glbp.build_auth_tlv('cisco')
+    assert tlv[0] == glbp.TLV_AUTH
+    assert tlv[1] == len(tlv)  # length covers the whole TLV
+    # Wrap header + hello + this auth TLV and parse it back.
+    pkt = _active_packet()
+    pdu = (struct.pack('B', 1) + struct.pack('B', 0) + struct.pack('>H', 1)
+           + struct.pack('>H', 0) + b'\x11\x22\x33\x44\x55\x66'
+           + glbp.build_hello_tlv(pkt, glbp.GLBP_MAX_PRIORITY) + tlv)
+    assert glbp.parse_glbp(pdu)['authentication'] == 'cisco'
+
+
+def test_build_auth_tlv_pads_and_truncates():
+    assert len(glbp.build_auth_tlv('')) == 4 + glbp.GLBP_AUTH_LEN
+    assert len(glbp.build_auth_tlv('waytoolongpassword')) == 4 + glbp.GLBP_AUTH_LEN
+
+
+def test_build_payload_echoes_sniffed_cleartext_auth():
+    # A group with cleartext auth must get an auth TLV carrying the sniffed
+    # password, or the real AVG drops our advert and the takeover fails.
+    pkt = _active_packet(authentication='cisco')
+    parsed = glbp.parse_glbp(_build_payload(pkt, glbp.GLBP_MAX_PRIORITY))
+    assert parsed['vg_state'] == glbp.GLBP_STATE_ACTIVE
+    assert parsed['priority'] == glbp.GLBP_MAX_PRIORITY
+    assert parsed['authentication'] == 'cisco'
+
+
+def test_build_payload_omits_auth_for_unauthenticated_group():
+    pkt = _active_packet(authentication=None)
+    assert glbp.parse_glbp(_build_payload(pkt, glbp.GLBP_MAX_PRIORITY))['authentication'] is None
+
+
+def test_explicit_password_overrides_sniffed_auth():
+    pkt = _active_packet(authentication='sniffed')
+    saved = glbp.user_var.password
+    glbp.user_var.password = 'override'
+    try:
+        parsed = glbp.parse_glbp(_build_payload(pkt, glbp.GLBP_MAX_PRIORITY))
+    finally:
+        glbp.user_var.password = saved
+    assert parsed['authentication'] == 'override'
+
+
 def test_state_constants_are_distinct():
     states = [glbp.GLBP_STATE_DISABLED, glbp.GLBP_STATE_INIT, glbp.GLBP_STATE_LISTEN,
               glbp.GLBP_STATE_SPEAK, glbp.GLBP_STATE_STANDBY, glbp.GLBP_STATE_ACTIVE]
