@@ -11,6 +11,8 @@ routes or hijack the first hop and redirect victim traffic through the attacker.
 |-------|-----------|
 | DRP   | OSPFv2, EIGRP, RIP, BGP, IS-IS |
 | FHRP  | HSRP (v1 & v2), VRRP, GLBP |
+| Overlay | VXLAN (RFC 7348) |
+| L2 recon | LLDP (802.1AB) |
 
 BGP targets are fingerprinted from their OPEN message; a session carried
 without a TCP-MD5 signature is reported as unauthenticated. The weaponised
@@ -118,6 +120,7 @@ used. Equivalently: `sudo .venv/bin/routopsy --interface <iface> …`.)
 | Flag | Description |
 |------|-------------|
 | `--interface <iface>` | **Required.** Interface the attack is launched from. |
+| `--lldp-scan` | Passive L2 recon: listen for LLDP (802.1AB) and report neighbour identity, model, port, management IP and VLANs. Self-contained; pair with `--scan-timeout` (default 35s). |
 | `--scan` | Sniff for vulnerable routing/FHRP traffic and report targets. |
 | `--attack` | Launch the attack against discovered targets. |
 | `--protocol {ospf,eigrp,rip,bgp,isis,vrrp,hsrp,glbp} [...]` | Restrict scan/attack to these protocols. |
@@ -180,9 +183,34 @@ john --format=net-md5 --wordlist=rockyou.txt hashes.txt
 A ready-made practice lab with authenticated OSPF/RIP/IS-IS/BGP speakers is in
 [`../playground/containerlab/auth-cracking`](../playground/containerlab/auth-cracking).
 
+## Layer-2 reconnaissance (LLDP)
+
+Before you can attack the routing, you have to understand the switching. LLDP
+(802.1AB) is an announce-only protocol: every participating device multicasts a
+description of itself (to `01:80:c2:00:00:0e`, EtherType `0x88cc`) roughly every
+30 seconds. `--lldp-scan` passively listens on an interface and decodes those
+announcements — no frame is sent — leaking each neighbour's identity, model and
+firmware (system description), the port you are plugged into, its management IP,
+and its VLAN membership. That is the map the DRP/FHRP/VXLAN attacks then build
+on (which VLAN is management, what the upstream switch is, where the gateway
+lives).
+
+```bash
+# Listen 45s for LLDP neighbours on eth0 (LLDP announces ~every 30s)
+sudo -E uv run routopsy --lldp-scan --interface eth0 --scan-timeout 45
+```
+
+Because the "nearest bridge" group address is consumed (not forwarded) by
+802.1D bridges, you learn about the switch you are *directly* attached to.
+`--lldp-scan` is self-contained — it ignores the `--protocol`/`--scan`/`--attack`
+machinery.
+
 ### Example
 
 ```bash
+# Passively map the directly-attached switch with LLDP
+sudo -E uv run routopsy --lldp-scan --interface eth0 --scan-timeout 45
+
 # Scan for vulnerable OSPF speakers on eth0
 sudo -E uv run routopsy --interface eth0 --protocol ospf --scan
 
