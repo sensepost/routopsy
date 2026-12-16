@@ -71,6 +71,38 @@ netaddr 1.3.0, docker 7.2.0, pyroute2 0.9.7, colorama 0.4.6).
 
 Prefer pip? `pip install .` from `routopsy-toolkit/` works too.
 
+### Docker
+
+A [`Dockerfile`](Dockerfile) builds a self-contained image (no local Python/uv
+setup needed). Build it from the repo root:
+
+```bash
+docker build -t routopsy -f routopsy-toolkit/Dockerfile routopsy-toolkit
+```
+
+Routopsy drives the host network directly, so the container needs host
+networking and raw-socket capabilities. The DRP engine (`--attack` against
+OSPF/BGP/etc.) also launches a sibling FRR router container, so it needs the
+host Docker socket as well:
+
+```bash
+docker run --rm -it \
+  --network host \
+  --cap-add NET_RAW --cap-add NET_ADMIN \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  routopsy --interface eth0 --scan
+```
+
+Capability notes:
+
+- **Scan / VXLAN recon / injection:** `--network host --cap-add NET_RAW --cap-add NET_ADMIN` is enough.
+- **FHRP MITM** (HSRP/GLBP `--attack`, which toggles `net.ipv4.ip_forward` via `sysctl`): add `--privileged` so the container may write host sysctls.
+- **DRP routing attacks** (`--attack` on OSPF/BGP/IS-IS/RIP): keep the `-v /var/run/docker.sock:/var/run/docker.sock` mount so routopsy can deploy its weaponised FRR router.
+- **VXLAN kernel follow-through** (`--vxlan-connect`): bare-metal Linux host only — the same constraint as running routopsy directly (see the overlay docs).
+
+The image is Linux-only for live use: Docker Desktop on macOS/Windows runs in a
+VM and `--network host` will not expose the real interfaces.
+
 ## Usage
 
 Run as root (route/iptables manipulation and raw sockets require it). `uv run`

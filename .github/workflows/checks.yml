@@ -27,3 +27,21 @@ jobs:
         run: uv run routopsy --help
       - name: Run checks
         run: uv run pytest -q
+
+  docker:
+    # Proves the image still builds and its entry point runs. No live attack
+    # here — that needs a real network and is validated against the lab rig.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: routopsy-toolkit
+          file: routopsy-toolkit/Dockerfile
+          load: true
+          tags: routopsy:ci
+      - name: Console entry point works in the image
+        run: docker run --rm routopsy:ci --help

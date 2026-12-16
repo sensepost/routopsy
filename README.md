@@ -30,6 +30,15 @@ uv sync
 sudo -E uv run routopsy --interface <iface> --protocol ospf --scan
 ```
 
+Or run it straight from a container (no local Python/uv needed):
+
+```bash
+docker build -t routopsy -f routopsy-toolkit/Dockerfile routopsy-toolkit
+docker run --rm -it --network host --cap-add NET_RAW --cap-add NET_ADMIN \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  routopsy --interface <iface> --protocol ospf --scan
+```
+
 See [`routopsy-toolkit/README.md`](routopsy-toolkit/README.md) for the full
 command reference and [`playground/README.md`](playground/README.md) for a safe
 lab to try it against.
