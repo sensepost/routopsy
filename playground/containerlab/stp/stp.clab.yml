@@ -1,0 +1,69 @@
+# Routopsy STP root-takeover practice lab (containerlab)
+#
+# Two switches run the Spanning Tree Protocol over a trunk and elect a root
+# bridge. sw2 ships the lower priority (28672) so it is the legitimate root;
+# sw1 is 32768. An attacker foothold hangs off sw1, and a host sits behind sw2.
+#
+# The attack: the attacker emits a superior Configuration BPDU (Bridge ID with
+# priority 0), which both switches accept with no authentication -- the whole
+# segment re-roots toward the attacker. That is the topology the L2 track's
+# --stp-takeover demonstrates; verify by reading each switch's root_id flip to
+# the attacker's Bridge ID.
+#
+# "Switches" are plain Linux kernel bridges (stp_state 1) -- classic 802.1D, so
+# routopsy's default Configuration BPDU is what they process. Use ./deploy.sh
+# and ./destroy.sh.
+#
+#        attacker                              host2 192.168.50.11
+#           |                                      |
+#          sw1 (prio 32768) === trunk === sw2 (prio 28672, root)
+#           br0 stp                         br0 stp
+name: routopsystp
+
+topology:
+  nodes:
+    sw1:
+      kind: linux
+      image: wbitt/network-multitool:latest
+      exec:
+        - ip link add name br0 type bridge
+        - ip link set br0 type bridge stp_state 1 priority 32768
+        - ip link set eth1 master br0
+        - ip link set eth2 master br0
+        - ip link set eth1 up
+        - ip link set eth2 up
+        - ip link set br0 up
+
+    sw2:
+      kind: linux
+      image: wbitt/network-multitool:latest
+      exec:
+        - ip link add name br0 type bridge
+        - ip link set br0 type bridge stp_state 1 priority 28672
+        - ip link set eth1 master br0
+        - ip link set eth2 master br0
+        - ip link set eth1 up
+        - ip link set eth2 up
+        - ip link set br0 up
+
+    attacker:
+      kind: linux
+      image: routopsy:latest
+      # routopsy's image ENTRYPOINT is the tool itself; override it so the node
+      # just idles and we exec routopsy into it for the attack.
+      entrypoint: sleep
+      cmd: infinity
+      exec:
+        - ip link set eth1 up
+
+    host2:
+      kind: linux
+      image: wbitt/network-multitool:latest
+      exec:
+        - ip addr add 192.168.50.11/24 dev eth1
+        - ip link set eth1 up
+
+  links:
+    - endpoints: ["sw1:eth1", "sw2:eth1"]      # inter-switch trunk (STP runs here)
+    - endpoints: ["sw1:eth2", "attacker:eth1"] # attacker foothold on sw1
+    - endpoints: ["sw2:eth2", "host2:eth1"]    # host behind sw2
