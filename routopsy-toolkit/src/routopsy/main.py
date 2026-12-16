@@ -150,6 +150,60 @@ def run_vxlan_scan(interface, target, overlay, vni_spec, ports, timeout):
             print('        (confirmed live; no overlay host IP/MAC leaked in the reply)')
 
 
+def run_lldp_scan(interface, timeout):
+    """Self-contained passive LLDP recon: listen on an interface, report neighbours.
+
+    LLDP (802.1AB) is announce-only -- devices multicast their own description
+    roughly every 30s -- so this just sniffs and decodes. It leaks each
+    neighbour's identity, model (system description), the port you are plugged
+    into, management IP and VLAN membership: the map the routing attacks build
+    on.
+    """
+    from routopsy.protocols import lldp
+
+    print(Fore.YELLOW + Style.BRIGHT +
+          '[-]Listening for LLDP on {} for {:.0f}s (announcements are ~30s apart)'.format(
+              interface, timeout))
+
+    def _progress(neighbor):
+        name = neighbor.get('system_name') or neighbor.get('chassis_id') or '?'
+        print(Fore.GREEN + Style.BRIGHT + '[+]LLDP neighbour: {}'.format(name))
+
+    neighbors = lldp.sniff_lldp(interface, timeout=timeout, progress=_progress)
+
+    if not neighbors:
+        print(Fore.YELLOW + Style.BRIGHT +
+              '[-]No LLDP heard. The port may have LLDP disabled/filtered, or no '
+              'announcement fell inside the listen window -- try a longer --scan-timeout.')
+        return
+
+    print(Fore.GREEN + Style.BRIGHT +
+          '\n[+]Discovered {} LLDP neighbour(s):'.format(len(neighbors)))
+    for n in neighbors:
+        title = n.get('system_name') or n.get('chassis_id') or '(unnamed)'
+        print(Fore.GREEN + Style.BRIGHT + '    {}'.format(title))
+        if n.get('chassis_id'):
+            print('        chassis id    : {}'.format(n['chassis_id']))
+        if n.get('port_id'):
+            port_line = n['port_id']
+            if n.get('port_desc'):
+                port_line += ' ({})'.format(n['port_desc'])
+            print('        port          : {}'.format(port_line))
+        if n.get('system_desc'):
+            print('        system desc   : {}'.format(n['system_desc']))
+        if n.get('capabilities'):
+            print('        capabilities  : {}'.format(', '.join(n['capabilities'])))
+        for addr in n.get('mgmt_addresses', []):
+            print('        mgmt address  : {}'.format(addr))
+        if n.get('port_vlan_id'):
+            print('        port VLAN     : {}'.format(n['port_vlan_id']))
+        for vlan in n.get('vlans', []):
+            label = '{} ({})'.format(vlan['id'], vlan['name']) if vlan.get('name') else str(vlan['id'])
+            print('        VLAN          : {}'.format(label))
+        if n.get('ttl') is not None:
+            print('        ttl           : {}s'.format(n['ttl']))
+
+
 def run_vxlan_inject(interface, target, vni_spec, overlay, port, reach_ip,
                      poison_mac, listen, timeout):
     """Self-contained VXLAN overlay injection + FDB poisoning.
@@ -688,6 +742,7 @@ def cli():
     parser.add_argument('--vxlan-connect', required=False, metavar='VTEP_IP', help='VXLAN routing follow-through (Phase 3): create a kernel VXLAN netdev joined to the victim VNI (remote = this VTEP), giving the host a real interface on the overlay so the normal --scan/--attack engine can peer OSPF/BGP over it. Needs --interface (underlay dev), a single --vxlan-vni, and root. Bare metal only. Pair with --vxlan-local-ip; remove with --vxlan-disconnect.')
     parser.add_argument('--vxlan-local-ip', required=False, metavar='CIDR', help='Overlay IP to assign to the kernel VTEP for --vxlan-connect, e.g. 10.123.123.66/24.')
     parser.add_argument('--vxlan-disconnect', required=False, action='store_true', help='Tear down the kernel VTEP created by --vxlan-connect (uses --vxlan-vni to derive the interface name).')
+    parser.add_argument('--lldp-scan', required=False, action='store_true', help='L2 recon (self-contained, passive): listen for LLDP (802.1AB) announcements on --interface and report each neighbour\'s identity, model, port, management address and VLAN membership. LLDP is announce-only (~30s interval), so pair with --scan-timeout (default 35s listen).')
 
     args = parser.parse_args()
 
@@ -751,6 +806,16 @@ def cli():
             connect_port = _vxlan.VXLAN_DEFAULT_PORT
         run_vxlan_connect(args.interface, args.vxlan_connect, args.vxlan_vni,
                           connect_port, args.vxlan_local_ip, args.vxlan_disconnect)
+        sys.exit(0)
+
+    # --lldp-scan is a self-contained passive L2 recon mode: listen for LLDP
+    # announcements on an interface and report neighbours. Handle and exit.
+    if args.lldp_scan:
+        if not args.interface or not utility.check_if_interface_exists(args.interface):
+            print('Please provide a valid --interface for --lldp-scan.')
+            sys.exit(1)
+        run_lldp_scan(args.interface,
+                      float(args.scan_timeout) if args.scan_timeout else 35.0)
         sys.exit(0)
 
     # --crack is a self-contained mode: it does not need the scan/attack

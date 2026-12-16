@@ -24,6 +24,7 @@ MODULES = [
     "routopsy.protocols.hsrp",
     "routopsy.protocols.bgp",
     "routopsy.protocols.isis",
+    "routopsy.protocols.lldp",
     "routopsy.protocols.ospf_packet",
     "routopsy.protocols.eigrp_packet",
     "routopsy.protocols.rip_packet",
