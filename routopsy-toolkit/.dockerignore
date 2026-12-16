@@ -1,0 +1,9 @@
+# Keep the build context small and deterministic.
+.venv/
+**/__pycache__/
+**/*.py[cod]
+.pytest_cache/
+tests/
+*.egg-info/
+Dockerfile
+.dockerignore
