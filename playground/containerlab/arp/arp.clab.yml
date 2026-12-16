@@ -1,0 +1,77 @@
+# Routopsy ARP MITM practice lab (containerlab)
+#
+# A victim and its gateway share an L2 segment (via a Linux-bridge "switch"); a
+# server sits behind the gateway. The attacker, also on the segment, ARP-poisons
+# the victim<->gateway path to become on-path, forwards transparently, and feeds
+# the intercepted conversation into routopsy's network-visibility report.
+#
+# ARP authenticates nothing, so this works against any host on the segment. The
+# payoff routopsy adds over a plain ARP tool: the victim's peers (e.g. the
+# server behind the gateway) show up as "reachable" in the --report HTML.
+#
+# Use ./deploy.sh and ./destroy.sh.
+#
+#     victim 192.168.60.10 ---+
+#                             |            gateway 192.168.60.1 / 192.168.70.1
+#     attacker 192.168.60.66 -+--[ sw ]--- gw (ip_forward) ---- server 192.168.70.10
+#       (routopsy)            |
+#                          L2 segment 192.168.60.0/24
+name: routopsyarp
+
+topology:
+  nodes:
+    sw:
+      kind: linux
+      image: wbitt/network-multitool:latest
+      exec:
+        - ip link add name br0 type bridge
+        - ip link set eth1 master br0
+        - ip link set eth2 master br0
+        - ip link set eth3 master br0
+        - ip link set eth1 up
+        - ip link set eth2 up
+        - ip link set eth3 up
+        - ip link set br0 up
+
+    victim:
+      kind: linux
+      image: wbitt/network-multitool:latest
+      exec:
+        - ip addr add 192.168.60.10/24 dev eth1
+        - ip link set eth1 up
+        - ip route replace default via 192.168.60.1
+
+    gw:
+      kind: linux
+      image: wbitt/network-multitool:latest
+      exec:
+        - ip addr add 192.168.60.1/24 dev eth1
+        - ip link set eth1 up
+        - ip addr add 192.168.70.1/24 dev eth2
+        - ip link set eth2 up
+        - sysctl -w net.ipv4.ip_forward=1
+
+    server:
+      kind: linux
+      image: wbitt/network-multitool:latest
+      exec:
+        - ip addr add 192.168.70.10/24 dev eth1
+        - ip link set eth1 up
+        - ip route replace default via 192.168.70.1
+
+    attacker:
+      kind: linux
+      image: routopsy:latest
+      # routopsy's image ENTRYPOINT is the tool itself; override so the node
+      # idles and we exec routopsy into it for the attack.
+      entrypoint: sleep
+      cmd: infinity
+      exec:
+        - ip addr add 192.168.60.66/24 dev eth1
+        - ip link set eth1 up
+
+  links:
+    - endpoints: ["sw:eth1", "victim:eth1"]
+    - endpoints: ["sw:eth2", "gw:eth1"]
+    - endpoints: ["sw:eth3", "attacker:eth1"]
+    - endpoints: ["gw:eth2", "server:eth1"]

@@ -12,7 +12,7 @@ routes or hijack the first hop and redirect victim traffic through the attacker.
 | DRP   | OSPFv2, EIGRP, RIP, BGP, IS-IS |
 | FHRP  | HSRP (v1 & v2), VRRP, GLBP |
 | Overlay | VXLAN (RFC 7348) |
-| L2 | LLDP recon (802.1AB), STP/RSTP root takeover (802.1D/802.1w) |
+| L2 | LLDP recon (802.1AB), STP/RSTP root takeover (802.1D/802.1w), ARP MITM (RFC 826) |
 
 BGP targets are fingerprinted from their OPEN message; a session carried
 without a TCP-MD5 signature is reported as unauthenticated. The weaponised
@@ -123,6 +123,7 @@ used. Equivalently: `sudo .venv/bin/routopsy --interface <iface> …`.)
 | `--lldp-scan` | Passive L2 recon: listen for LLDP (802.1AB) and report neighbour identity, model, port, management IP and VLANs. Self-contained; pair with `--scan-timeout` (default 35s). |
 | `--stp-scan` | Passive L2 recon: observe STP/RSTP BPDUs and report the current root bridge, every transmitting bridge, and whether we'd win the election. Self-contained; `--scan-timeout` (default 10s). |
 | `--stp-takeover` | L2 attack: become the STP root bridge by emitting superior BPDUs, then verify. **Disruptive.** `--stp-priority` (default 0), hold for `--scan-timeout` (default 30s), `--stp-rstp` for RSTP BPDUs. |
+| `--arp-mitm` | L2 attack: ARP-poison a `--arp-victim`<->`--arp-gateway` path to become on-path, forward transparently, and feed the intercepted conversation into the `--report`. Hold for `--scan-timeout` (default 30s); caches are restored on exit. `--arp-gateway` defaults to the host default gateway. |
 | `--scan` | Sniff for vulnerable routing/FHRP traffic and report targets. |
 | `--attack` | Launch the attack against discovered targets. |
 | `--protocol {ospf,eigrp,rip,bgp,isis,vrrp,hsrp,glbp} [...]` | Restrict scan/attack to these protocols. |
@@ -234,6 +235,33 @@ a port hearing legacy BPDUs); pass `--stp-rstp` to emit RSTP BPDUs instead.
 > **root guard** will block or err-disable the attack; `--stp-takeover` reports
 > those cases. Practise against [`../playground/containerlab/stp`](../playground/containerlab/stp).
 
+## ARP MITM (on-path interception)
+
+ARP (RFC 826) authenticates nothing: a host caches whatever `is-at` it hears for
+an IP. `--arp-mitm` replies to a victim that the gateway's IP is at *your* MAC
+(and tells the gateway the reverse), enables host IP forwarding so the path stays
+transparent, and sniffs the victim's conversations that now flow through you.
+
+Commodity tools already do ARP spoofing; routopsy's angle is **integration** — the
+intercepted peers are written into the same network-visibility report the L3
+attacks produce, so an L2 foothold answers the same "what can I now see?" question.
+
+```bash
+# Sit between 10.0.0.10 and its gateway for 20s and write the report:
+sudo -E uv run routopsy --arp-mitm --arp-victim 10.0.0.10 --arp-gateway 10.0.0.1 \
+                        --interface eth0 --scan-timeout 20 --report mitm.html
+```
+
+Each side is poisoned with both an ARP reply (creates a missing entry) and a
+request (merge-updates an existing one). A victim whose gateway entry is actively
+`REACHABLE` may hold the real MAC until it ages — you still intercept the return
+path; an idle/stale entry flips both directions. Caches are re-announced to their
+true mappings on exit.
+
+> **Disruptive / interception.** This silently intercepts another host's traffic.
+> Only on networks you are authorised to test. Practise against
+> [`../playground/containerlab/arp`](../playground/containerlab/arp).
+
 ### Example
 
 ```bash
@@ -242,6 +270,10 @@ sudo -E uv run routopsy --lldp-scan --interface eth0 --scan-timeout 45
 
 # Become the STP root bridge (disruptive; lab/authorised only)
 sudo -E uv run routopsy --stp-takeover --interface eth0 --scan-timeout 30
+
+# Sit on-path via ARP and report what the victim talks to (authorised only)
+sudo -E uv run routopsy --arp-mitm --arp-victim 10.0.0.10 --interface eth0 \
+                        --scan-timeout 20 --report mitm.html
 
 # Scan for vulnerable OSPF speakers on eth0
 sudo -E uv run routopsy --interface eth0 --protocol ospf --scan

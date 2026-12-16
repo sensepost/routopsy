@@ -18,6 +18,7 @@ position an attacker has on a real LAN.
 | [`vrrp/`](vrrp) | VRRP (FHRP) | A keepalived master owning a virtual-IP gateway + a victim; Routopsy takes the gateway over. |
 | [`hsrp/`](hsrp) | HSRP (FHRP) | A **simulated** HSRP active router (a scapy speaker — no open-source HSRP daemon exists) + a victim. |
 | [`stp/`](stp) | STP/RSTP (L2) | Two Linux-bridge switches running STP + an attacker foothold; Routopsy takes over the root bridge with `--stp-takeover`. |
+| [`arp/`](arp) | ARP MITM (L2) | A victim, its gateway, a server behind the gateway and an attacker on one segment; Routopsy ARP-poisons the path with `--arp-mitm` and reports the intercepted peers. |
 | [`auth-cracking/`](auth-cracking) | OSPF / RIP / IS-IS / BGP | Five routers speaking **authenticated** (keyed-MD5 / HMAC / TCP-MD5) routing, to practise offline key recovery with `main.py --crack`. |
 
 Each lab has a `WALKTHROUGH.md` with the full attack, step by step.
