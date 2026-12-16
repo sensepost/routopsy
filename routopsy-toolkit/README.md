@@ -10,7 +10,7 @@ routes or hijack the first hop and redirect victim traffic through the attacker.
 | Class | Protocols |
 |-------|-----------|
 | DRP   | OSPFv2, EIGRP, RIP, BGP, IS-IS |
-| FHRP  | HSRP (v1 & v2), VRRP |
+| FHRP  | HSRP (v1 & v2), VRRP, GLBP |
 
 BGP targets are fingerprinted from their OPEN message; a session carried
 without a TCP-MD5 signature is reported as unauthenticated. The weaponised
@@ -18,6 +18,15 @@ router then peers with the victim and injects/redistributes routes. By default
 it uses the victim's observed ASN as its own local ASN (the internal-BGP case —
 a compromised iBGP peer or route-reflector client); for an eBGP target, pass
 `--asn <n>` with the ASN the victim expects from this peer.
+
+First-hop redundancy protocols (HSRP, VRRP, GLBP) are attacked by winning the
+election for the role that owns the virtual gateway IP, then forwarding the
+victim traffic that now routes through the attacker. For GLBP this is the Active
+Virtual Gateway (AVG): Routopsy advertises itself at the maximum priority, and
+on a priority tie wins by the higher interface IP, exactly as GLBP's own
+election does. A group using cleartext authentication is still taken over —
+Routopsy echoes the password sniffed from the real AVG, or one supplied with
+`--password`; MD5-authenticated groups are reported and skipped.
 
 ## Requirements
 
@@ -79,7 +88,7 @@ used. Equivalently: `sudo .venv/bin/routopsy --interface <iface> …`.)
 | `--interface <iface>` | **Required.** Interface the attack is launched from. |
 | `--scan` | Sniff for vulnerable routing/FHRP traffic and report targets. |
 | `--attack` | Launch the attack against discovered targets. |
-| `--protocol {ospf,eigrp,rip,vrrp,hsrp} [...]` | Restrict scan/attack to these protocols. |
+| `--protocol {ospf,eigrp,rip,bgp,isis,vrrp,hsrp,glbp} [...]` | Restrict scan/attack to these protocols. |
 | `--target <id>` | Device with a vulnerable config to attack (from the scan). |
 | `--inject <cidr> [...]` | Advertise/inject these networks (e.g. `10.20.30.0/24`, `1.1.1.1/32`). |
 | `--redirect <cidr> [...]` | Redirect this victim traffic to the attacker. |
@@ -87,7 +96,7 @@ used. Equivalently: `sudo .venv/bin/routopsy --interface <iface> …`.)
 | `--redirect-local <cidr> [...]` | Redirect traffic, keeping local forwarding. |
 | `--count <n>` | Number of packets to capture while scanning (default 1, or unlimited when `--scan-timeout` is set). |
 | `--scan-timeout <s>` | Stop the scan after `<s>` seconds even if `--count` packets haven't arrived. Use this for quiet protocols like BGP, whose OPEN only appears on session (re)establishment — a fixed `--count` can otherwise block indefinitely. |
-| `--attack-count <n>` | HSRP attack duration in packets (default 100). |
+| `--attack-count <n>` | HSRP/GLBP attack duration in packets (default 100). |
 | `--asn <n>` | BGP only: local ASN for the weaponised router. Defaults to the victim's observed ASN (iBGP); set it to the ASN the victim expects from this peer to target an **eBGP** session. |
 | `--password <pass>` | Password for protocols using crypto/plaintext auth. |
 | `--path <dir>` | Where generated router configs are read/written (default `/tmp/config`). |
@@ -153,6 +162,9 @@ sudo -E uv run routopsy --interface eth0 --protocol bgp --inject 203.0.113.0/24 
 
 # Inject into an unauthenticated IS-IS domain
 sudo -E uv run routopsy --interface eth0 --protocol isis --inject 10.44.44.0/24 --target <victim-ip>
+
+# Take over a GLBP virtual gateway and man-in-the-middle its clients
+sudo -E uv run routopsy --interface eth0 --protocol glbp --scan --attack --target <avg-ip>
 
 # Clean up afterwards
 sudo -E uv run routopsy --interface eth0 --clean
