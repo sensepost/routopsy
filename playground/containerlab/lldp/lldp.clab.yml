@@ -1,0 +1,39 @@
+# Routopsy LLDP recon practice lab (containerlab)
+#
+# A switch advertises LLDP (802.1AB) on a link; the attacker, directly attached
+# to that link, runs `routopsy --lldp-scan` and decodes the neighbour's identity,
+# model, port, management IP, capabilities and VLANs.
+#
+# LLDP is a nearest-neighbour protocol: the link-local group MAC (01:80:c2:00:00:0e)
+# is consumed by the first bridge, so an attacker hears the switch it is plugged
+# into -- modelled here as a direct point-to-point link.
+#
+#     switch (CoreSwitch-01) eth1 <---> eth1 attacker (routopsy --lldp-scan)
+#
+# Both nodes use the routopsy image (it ships scapy); the switch runs a small
+# LLDP advertiser built from routopsy's own TLV constants. Use ./deploy.sh.
+name: routopsylldp
+
+topology:
+  nodes:
+    switch:
+      kind: linux
+      image: routopsy:latest
+      binds:
+        - lldp_advertiser.py:/lldp_advertiser.py:ro
+      # Emit switch-style LLDPDUs on eth1 (the advertiser waits for the link,
+      # brings it up, then advertises every 5s).
+      entrypoint: /app/.venv/bin/python
+      cmd: /lldp_advertiser.py
+
+    attacker:
+      kind: linux
+      image: routopsy:latest
+      # Idle; we exec `routopsy --lldp-scan` into it.
+      entrypoint: sleep
+      cmd: infinity
+      exec:
+        - ip link set eth1 up
+
+  links:
+    - endpoints: ["switch:eth1", "attacker:eth1"]
