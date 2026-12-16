@@ -206,7 +206,7 @@ sudo -E uv run routopsy --lldp-scan --interface eth0 --scan-timeout 45
 Because the "nearest bridge" group address is consumed (not forwarded) by
 802.1D bridges, you learn about the switch you are *directly* attached to.
 `--lldp-scan` is self-contained — it ignores the `--protocol`/`--scan`/`--attack`
-machinery.
+machinery. Practise against [`../playground/containerlab/lldp`](../playground/containerlab/lldp).
 
 ## STP root-bridge takeover
 

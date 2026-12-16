@@ -17,6 +17,7 @@ position an attacker has on a real LAN.
 | [`local/`](local) | OSPF (`-local`) | Multi-subnet lab for `--inject-local` / `--redirect-local`: a remote source, a router, and a host on the attacker's subnet. |
 | [`vrrp/`](vrrp) | VRRP (FHRP) | A keepalived master owning a virtual-IP gateway + a victim; Routopsy takes the gateway over. |
 | [`hsrp/`](hsrp) | HSRP (FHRP) | A **simulated** HSRP active router (a scapy speaker — no open-source HSRP daemon exists) + a victim. |
+| [`lldp/`](lldp) | LLDP recon (L2) | A switch advertising LLDP (802.1AB) + an attacker on the link; Routopsy passively decodes the neighbour's identity, management IP and VLANs with `--lldp-scan`. |
 | [`stp/`](stp) | STP/RSTP (L2) | Two Linux-bridge switches running STP + an attacker foothold; Routopsy takes over the root bridge with `--stp-takeover`. |
 | [`arp/`](arp) | ARP MITM (L2) | A victim, its gateway, a server behind the gateway and an attacker on one segment; Routopsy ARP-poisons the path with `--arp-mitm` and reports the intercepted peers. |
 | [`auth-cracking/`](auth-cracking) | OSPF / RIP / IS-IS / BGP | Five routers speaking **authenticated** (keyed-MD5 / HMAC / TCP-MD5) routing, to practise offline key recovery with `main.py --crack`. |
