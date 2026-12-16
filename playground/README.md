@@ -9,7 +9,7 @@ VXLAN overlay) with weak or no authentication.
 [`containerlab/`](containerlab) has a lab for **every** protocol, built as
 [containerlab](https://containerlab.dev/) topologies — OSPF, RIP, EIGRP, IS-IS,
 BGP, the `-local` intercepts, FHRP (VRRP + a simulated HSRP + GLBP), a VXLAN
-overlay, and an authenticated lab for the [auth-cracking](../routopsy-toolkit/README.md)
+overlay, an STP root-takeover lab, and an authenticated lab for the [auth-cracking](../routopsy-toolkit/README.md)
 workflow. Each lab has a `deploy.sh` that prints the exact attack commands and a
 step-by-step `WALKTHROUGH.md`.
 

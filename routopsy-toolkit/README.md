@@ -12,7 +12,7 @@ routes or hijack the first hop and redirect victim traffic through the attacker.
 | DRP   | OSPFv2, EIGRP, RIP, BGP, IS-IS |
 | FHRP  | HSRP (v1 & v2), VRRP, GLBP |
 | Overlay | VXLAN (RFC 7348) |
-| L2 recon | LLDP (802.1AB) |
+| L2 | LLDP recon (802.1AB), STP/RSTP root takeover (802.1D/802.1w) |
 
 BGP targets are fingerprinted from their OPEN message; a session carried
 without a TCP-MD5 signature is reported as unauthenticated. The weaponised
@@ -121,6 +121,8 @@ used. Equivalently: `sudo .venv/bin/routopsy --interface <iface> …`.)
 |------|-------------|
 | `--interface <iface>` | **Required.** Interface the attack is launched from. |
 | `--lldp-scan` | Passive L2 recon: listen for LLDP (802.1AB) and report neighbour identity, model, port, management IP and VLANs. Self-contained; pair with `--scan-timeout` (default 35s). |
+| `--stp-scan` | Passive L2 recon: observe STP/RSTP BPDUs and report the current root bridge, every transmitting bridge, and whether we'd win the election. Self-contained; `--scan-timeout` (default 10s). |
+| `--stp-takeover` | L2 attack: become the STP root bridge by emitting superior BPDUs, then verify. **Disruptive.** `--stp-priority` (default 0), hold for `--scan-timeout` (default 30s), `--stp-rstp` for RSTP BPDUs. |
 | `--scan` | Sniff for vulnerable routing/FHRP traffic and report targets. |
 | `--attack` | Launch the attack against discovered targets. |
 | `--protocol {ospf,eigrp,rip,bgp,isis,vrrp,hsrp,glbp} [...]` | Restrict scan/attack to these protocols. |
@@ -205,11 +207,41 @@ Because the "nearest bridge" group address is consumed (not forwarded) by
 `--lldp-scan` is self-contained — it ignores the `--protocol`/`--scan`/`--attack`
 machinery.
 
+## STP root-bridge takeover
+
+Spanning Tree elects one **root bridge** by comparing Bridge IDs (2-byte
+priority + 6-byte MAC); the lowest wins and all L2 forwarding bends toward it.
+The election authenticates nothing, so a superior BPDU (a lower Bridge ID) makes
+*you* the root — pulling traffic paths toward your port, and on a two-port
+foothold onto an interception path. `--stp-scan` observes the tree first;
+`--stp-takeover` claims the root and then verifies.
+
+```bash
+# See the current root bridge and whether we'd win:
+sudo -E uv run routopsy --stp-scan --interface eth0 --scan-timeout 8
+
+# Become the root bridge (priority 0) and hold it for 30s:
+sudo -E uv run routopsy --stp-takeover --interface eth0 --scan-timeout 30
+```
+
+The default BPDU is a classic 802.1D Configuration BPDU — processed by both
+Linux kernel bridges and RSTP switches (RSTP falls back to STP compatibility on
+a port hearing legacy BPDUs); pass `--stp-rstp` to emit RSTP BPDUs instead.
+
+> **Disruptive.** Taking over the root reshapes a live L2 segment and can
+> black-hole or loop traffic. Only run it where you are authorised to disrupt
+> the segment, and keep out-of-band access. Switches with **BPDU guard** /
+> **root guard** will block or err-disable the attack; `--stp-takeover` reports
+> those cases. Practise against [`../playground/containerlab/stp`](../playground/containerlab/stp).
+
 ### Example
 
 ```bash
 # Passively map the directly-attached switch with LLDP
 sudo -E uv run routopsy --lldp-scan --interface eth0 --scan-timeout 45
+
+# Become the STP root bridge (disruptive; lab/authorised only)
+sudo -E uv run routopsy --stp-takeover --interface eth0 --scan-timeout 30
 
 # Scan for vulnerable OSPF speakers on eth0
 sudo -E uv run routopsy --interface eth0 --protocol ospf --scan
