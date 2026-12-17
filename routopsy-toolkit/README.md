@@ -11,7 +11,7 @@ routes or hijack the first hop and redirect victim traffic through the attacker.
 |-------|-----------|
 | DRP   | OSPFv2, EIGRP, RIP, BGP, IS-IS |
 | FHRP  | HSRP (v1 & v2), VRRP, GLBP |
-| Overlay | VXLAN (RFC 7348) |
+| Overlay | VXLAN (RFC 7348), GRE tunnel injection (RFC 2784, CVE-2024-7595) |
 | L2 | LLDP recon (802.1AB), STP/RSTP root takeover (802.1D/802.1w), ARP MITM (RFC 826), VLAN double-tag hopping (802.1Q) |
 
 BGP targets are fingerprinted from their OPEN message; a session carried

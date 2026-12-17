@@ -1,0 +1,116 @@
+# Routopsy GRE tunnel-injection practice lab (containerlab)
+#
+# Two sites joined by a GRE tunnel over an IP underlay, running OSPF across the
+# tunnel -- the classic site-to-site / SD-WAN-underlay pattern. r2 is the
+# **vulnerable** endpoint: like the devices in CVE-2024-7595 (CERT/CC VU#199397)
+# it decapsulates *any* GRE packet addressed to it and routes the inner packet
+# onward, without checking that the outer source is its configured tunnel peer.
+#
+# An attacker sitting on the underlay (NOT the tunnel peer r1) can therefore wrap
+# an arbitrary inner packet in GRE, send it to r2, and have it injected into the
+# site behind r2 -- spoofed traffic past the perimeter. This is the scenario the
+# GRE track attacks (--gre-scan proves the decap; --gre-inject delivers; later
+# --gre-connect joins the OSPF adjacency over the tunnel).
+#
+#   site A behind r1                         site B behind r2 (victim)
+#    hostA 10.10.10.11                         hostB 10.20.20.11
+#       |                                          |
+#      r1 (FRR) --- underlay 172.31.31.0/24 --- r2 (FRR)
+#       |        GRE tun0 10.0.0.1 <-> .2            |
+#       |             OSPF over the tunnel           |
+#       +------------------ sw (L2) -----------------+
+#                            |
+#                      attacker 172.31.31.66  (on the underlay, not the peer)
+#
+# Use ./deploy.sh (loads GRE kernel modules + deploys) and ./destroy.sh.
+name: routopsygre
+
+topology:
+  nodes:
+    sw:
+      kind: linux
+      image: wbitt/network-multitool:latest
+      exec:
+        - ip link add br0 type bridge
+        - ip link set br0 up
+        - ip link set eth1 master br0
+        - ip link set eth2 master br0
+        - ip link set eth3 master br0
+        - ip link set eth1 up
+        - ip link set eth2 up
+        - ip link set eth3 up
+
+    r1:
+      kind: linux
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      binds:
+        - r1/frr.conf:/etc/frr/frr.conf
+        - r1/daemons:/etc/frr/daemons
+      exec:
+        - ip addr add 172.31.31.1/24 dev eth1
+        - ip link set eth1 up
+        - ip addr add 10.10.10.1/24 dev eth2
+        - ip link set eth2 up
+        - ip tunnel add tun0 mode gre local 172.31.31.1 remote 172.31.31.2 ttl 64
+        - ip addr add 10.0.0.1/30 dev tun0
+        - ip link set tun0 up
+        - sysctl -w net.ipv4.ip_forward=1
+        - /usr/lib/frr/frrinit.sh start
+
+    r2:
+      kind: linux
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      binds:
+        - r2/frr.conf:/etc/frr/frr.conf
+        - r2/daemons:/etc/frr/daemons
+      exec:
+        # Legitimate point-to-point tunnel to r1 (carries OSPF).
+        - ip addr add 172.31.31.2/24 dev eth1
+        - ip link set eth1 up
+        - ip addr add 10.20.20.1/24 dev eth2
+        - ip link set eth2 up
+        - ip tunnel add tun0 mode gre local 172.31.31.2 remote 172.31.31.1 ttl 64
+        - ip addr add 10.0.0.2/30 dev tun0
+        - ip link set tun0 up
+        # The vulnerable bit: bring up the catch-all gre0 fallback so GRE from a
+        # NON-peer source (the attacker) is still decapsulated and routed, and
+        # drop reverse-path filtering so the spoofed inner source isn't dropped.
+        - ip link set gre0 up
+        - sysctl -w net.ipv4.ip_forward=1
+        - sysctl -w net.ipv4.conf.all.rp_filter=0
+        - sysctl -w net.ipv4.conf.default.rp_filter=0
+        - sysctl -w net.ipv4.conf.eth1.rp_filter=0
+        - sysctl -w net.ipv4.conf.gre0.rp_filter=0
+        - /usr/lib/frr/frrinit.sh start
+
+    attacker:
+      kind: linux
+      image: routopsy:latest
+      entrypoint: sleep
+      cmd: infinity
+      exec:
+        - ip addr add 172.31.31.66/24 dev eth1
+        - ip link set eth1 up
+
+    hostA:
+      kind: linux
+      image: wbitt/network-multitool:latest
+      exec:
+        - ip addr add 10.10.10.11/24 dev eth1
+        - ip link set eth1 up
+        - ip route replace default via 10.10.10.1
+
+    hostB:
+      kind: linux
+      image: wbitt/network-multitool:latest
+      exec:
+        - ip addr add 10.20.20.11/24 dev eth1
+        - ip link set eth1 up
+        - ip route replace default via 10.20.20.1
+
+  links:
+    - endpoints: ["r1:eth1", "sw:eth1"]        # underlay
+    - endpoints: ["r2:eth1", "sw:eth2"]        # underlay
+    - endpoints: ["attacker:eth1", "sw:eth3"]  # underlay (attacker foothold)
+    - endpoints: ["r1:eth2", "hostA:eth1"]     # site A
+    - endpoints: ["r2:eth2", "hostB:eth1"]     # site B
