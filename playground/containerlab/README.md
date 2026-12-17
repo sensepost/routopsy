@@ -21,6 +21,7 @@ position an attacker has on a real LAN.
 | [`stp/`](stp) | STP/RSTP (L2) | Two Linux-bridge switches running STP + an attacker foothold; Routopsy takes over the root bridge with `--stp-takeover`. |
 | [`arp/`](arp) | ARP MITM (L2) | A victim, its gateway, a server behind the gateway and an attacker on one segment; Routopsy ARP-poisons the path with `--arp-mitm` and reports the intercepted peers. |
 | [`vlan/`](vlan) | VLAN hopping (L2) | Two VLAN-filtering bridge switches on an 802.1Q trunk (native VLAN 1) + an attacker on VLAN 1 and a victim on VLAN 20; Routopsy double-tags a frame into VLAN 20 with `--vlan-hop`. |
+| [`gre/`](gre) | GRE tunnel injection (Overlay) | Two FRR sites joined by a GRE tunnel (OSPF over it) + an attacker on the underlay that is not the peer; r2 decapsulates unvalidated GRE (CVE-2024-7595), so Routopsy injects into the far site and `--gre-scan` proves it. |
 | [`auth-cracking/`](auth-cracking) | OSPF / RIP / IS-IS / BGP | Five routers speaking **authenticated** (keyed-MD5 / HMAC / TCP-MD5) routing, to practise offline key recovery with `main.py --crack`. |
 
 Each lab has a `WALKTHROUGH.md` with the full attack, step by step.

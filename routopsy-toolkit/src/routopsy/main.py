@@ -150,6 +150,67 @@ def run_vxlan_scan(interface, target, overlay, vni_spec, ports, timeout):
             print('        (confirmed live; no overlay host IP/MAC leaked in the reply)')
 
 
+def run_gre_scan(interface, target, overlay, inner_target, inner_src, keys, timeout):
+    """Self-contained GRE recon: prove a tunnel endpoint decapsulates unvalidated GRE.
+
+    Per CVE-2024-7595, many GRE endpoints decapsulate any GRE packet addressed to
+    them and route the inner packet onward, without checking the outer source is
+    their configured peer. We send a GRE-wrapped ICMP echo whose inner source is
+    our own (reachable) address and watch for the echo reply to return
+    un-encapsulated -- the signature of decapsulate-and-route.
+    """
+    from routopsy.protocols import gre
+
+    # Build the inner-target list: explicit --gre-inner-target, else sweep the
+    # likely hosts of --gre-overlay, else fall back to the endpoint's own IP
+    # (tests decapsulate-to-local even with zero knowledge of what's behind it).
+    if inner_target:
+        inner_targets = [inner_target]
+    elif overlay:
+        inner_targets = gre.inner_probe_targets(overlay)
+    else:
+        inner_targets = [target]
+        print(Fore.YELLOW + Style.BRIGHT +
+              '[-]No --gre-inner-target/--gre-overlay; probing the endpoint IP '
+              'itself. Supply an internal target for an unambiguous result.')
+
+    src = gre._default_inner_src(interface, inner_src)
+    print(Fore.YELLOW + Style.BRIGHT +
+          '[-]GRE recon against {} via {} - inner probes to {} (reply-to {})'.format(
+              target, interface, ','.join(inner_targets), src))
+    if keys:
+        print(Fore.YELLOW + Style.BRIGHT +
+              '[-]Trying GRE key(s): {}'.format(', '.join(str(k) for k in keys)))
+
+    key_list = [None] + list(keys) if keys else [None]
+
+    def _progress(inner_dst, key, hit):
+        if hit:
+            keytxt = '' if key is None else ' (key {})'.format(key)
+            print(Fore.GREEN + Style.BRIGHT +
+                  '[+]{} decapsulated our GRE{} - {} replied'.format(
+                      target, keytxt, hit['responder']))
+
+    hits = gre.scan(target, inner_targets, interface, inner_src=src,
+                    keys=key_list, timeout=timeout, progress=_progress)
+
+    if not hits:
+        print(Fore.YELLOW + Style.BRIGHT +
+              '[-]No decapsulated reply. The endpoint may validate its tunnel '
+              'source (not vulnerable), require a GRE key, or filter the probe.')
+        return
+
+    print(Fore.GREEN + Style.BRIGHT +
+          '\n[+]{} decapsulates unvalidated GRE (CVE-2024-7595):'.format(target))
+    for h in hits:
+        keytxt = 'no key' if h['key'] is None else 'key {}'.format(h['key'])
+        print(Fore.GREEN + Style.BRIGHT +
+              '    inner target {} -> {} answered ({})'.format(
+                  h['inner_target'], h['responder'], keytxt))
+    print(Fore.GREEN + Style.BRIGHT +
+          '    => you can inject inner packets into the network behind {}.'.format(target))
+
+
 def run_lldp_scan(interface, timeout):
     """Self-contained passive LLDP recon: listen on an interface, report neighbours.
 
@@ -939,6 +1000,11 @@ def cli():
     parser.add_argument('--vxlan-connect', required=False, metavar='VTEP_IP', help='VXLAN routing follow-through (Phase 3): create a kernel VXLAN netdev joined to the victim VNI (remote = this VTEP), giving the host a real interface on the overlay so the normal --scan/--attack engine can peer OSPF/BGP over it. Needs --interface (underlay dev), a single --vxlan-vni, and root. Bare metal only. Pair with --vxlan-local-ip; remove with --vxlan-disconnect.')
     parser.add_argument('--vxlan-local-ip', required=False, metavar='CIDR', help='Overlay IP to assign to the kernel VTEP for --vxlan-connect, e.g. 10.123.123.66/24.')
     parser.add_argument('--vxlan-disconnect', required=False, action='store_true', help='Tear down the kernel VTEP created by --vxlan-connect (uses --vxlan-vni to derive the interface name).')
+    parser.add_argument('--gre-scan', required=False, metavar='ENDPOINT_IP', help='GRE recon (self-contained): test whether a GRE tunnel endpoint decapsulates unvalidated GRE and routes the inner packet inward (CVE-2024-7595). Sends a GRE-wrapped ICMP echo whose inner source is ours and watches for the reply to return un-encapsulated. Needs --interface. Pair with --gre-inner-target or --gre-overlay.')
+    parser.add_argument('--gre-overlay', required=False, metavar='CIDR', help='Network expected behind the GRE endpoint (e.g. 10.20.20.0/24); Routopsy probes the likely hosts in it (.1/.254) as inner targets for --gre-scan.')
+    parser.add_argument('--gre-inner-target', required=False, metavar='IP', help='A single internal IP to probe as the inner destination for --gre-scan (e.g. the endpoint\'s inside interface or a host behind it). Overrides --gre-overlay.')
+    parser.add_argument('--gre-inner-src', required=False, metavar='IP', help='Source address for the inner probe (must route back to you); defaults to the --interface IP. The decapsulated reply returns here.')
+    parser.add_argument('--gre-key', required=False, metavar='KEY', help='GRE key(s) to try for --gre-scan (RFC 2890; comma-separated 32-bit ints). Routopsy always tries no-key first, then each key. Not a brute-forcer.')
     parser.add_argument('--lldp-scan', required=False, action='store_true', help='L2 recon (self-contained, passive): listen for LLDP (802.1AB) announcements on --interface and report each neighbour\'s identity, model, port, management address and VLAN membership. LLDP is announce-only (~30s interval), so pair with --scan-timeout (default 35s listen).')
     parser.add_argument('--stp-scan', required=False, action='store_true', help='L2 recon (self-contained, passive): listen for STP/RSTP BPDUs on --interface and report the current root bridge, every transmitting bridge, and whether we could win the root election. Pair with --scan-timeout (default 10s).')
     parser.add_argument('--stp-takeover', required=False, action='store_true', help='L2 attack (self-contained): become the STP root bridge on --interface by emitting superior BPDUs, then verify the segment accepted us. DISRUPTIVE -- reshapes a live L2 topology. Priority via --stp-priority (default 0); hold for --scan-timeout seconds (default 30).')
@@ -975,6 +1041,24 @@ def cli():
         run_vxlan_scan(args.interface, args.vxlan_scan, args.vxlan_overlay,
                        args.vxlan_vni, ports,
                        float(args.scan_timeout) if args.scan_timeout else 2.0)
+        sys.exit(0)
+
+    # --gre-scan is a self-contained recon mode: probe a GRE endpoint and report
+    # whether it decapsulates unvalidated GRE (CVE-2024-7595). Handle and exit.
+    if args.gre_scan:
+        if not args.interface or not utility.check_if_interface_exists(args.interface):
+            print('Please provide a valid --interface for --gre-scan.')
+            sys.exit(1)
+        gre_keys = None
+        if args.gre_key:
+            try:
+                gre_keys = [int(k, 0) for k in str(args.gre_key).split(',') if k.strip()]
+            except ValueError:
+                print('--gre-key must be comma-separated integers (32-bit).')
+                sys.exit(1)
+        run_gre_scan(args.interface, args.gre_scan, args.gre_overlay,
+                     args.gre_inner_target, args.gre_inner_src, gre_keys,
+                     float(args.scan_timeout) if args.scan_timeout else 2.0)
         sys.exit(0)
 
     # --vxlan-inject is the Phase 2 companion: a self-contained overlay
