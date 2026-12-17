@@ -90,3 +90,42 @@ def test_inner_probe_targets_picks_first_and_last():
 
 def test_inner_probe_targets_single_host():
     assert gre.inner_probe_targets('10.20.20.5/32') == ['10.20.20.5']
+
+
+# --- injection ---------------------------------------------------------------
+
+def test_build_icmp_inner_shape():
+    pkt, ident = gre.build_icmp_inner('10.0.0.9', '10.20.20.11', seq=2)
+    assert pkt[IP].src == '10.0.0.9' and pkt[IP].dst == '10.20.20.11'
+    assert pkt[ICMP].type == 8 and pkt[ICMP].seq == 2 and pkt[ICMP].id == ident
+
+
+def test_inject_sends_count_encapsulated_packets(monkeypatch):
+    sent = []
+    monkeypatch.setattr(gre, '_send', lambda pkt, iface, count=1: sent.append(pkt))
+    res = gre.inject('172.31.31.2', '10.0.0.9', '10.20.20.11', 'eth0',
+                     count=4, interval=0, listen=0)
+    assert res['sent'] == 4 and len(sent) == 4
+    # every packet is GRE to the endpoint carrying our spoofed inner src/dst
+    for pkt in sent:
+        assert pkt[IP].dst == '172.31.31.2' and pkt.haslayer(GRE)
+        inner = pkt[GRE].payload
+        assert inner[IP].src == '10.0.0.9' and inner[IP].dst == '10.20.20.11'
+    # one ident for the whole run, sequence numbers increment
+    assert {pkt[GRE].payload[ICMP].id for pkt in sent} == {res['ident']}
+    assert [pkt[GRE].payload[ICMP].seq for pkt in sent] == [0, 1, 2, 3]
+
+
+def test_inject_passes_key(monkeypatch):
+    sent = []
+    monkeypatch.setattr(gre, '_send', lambda pkt, iface, count=1: sent.append(pkt))
+    gre.inject('1.1.1.1', '2.2.2.2', '3.3.3.3', 'eth0', key=99, count=1,
+               interval=0, listen=0)
+    assert sent[0][GRE].key_present == 1 and sent[0][GRE].key == 99
+
+
+def test_inject_no_listen_reports_no_replies(monkeypatch):
+    monkeypatch.setattr(gre, '_send', lambda pkt, iface, count=1: None)
+    res = gre.inject('1.1.1.1', '2.2.2.2', '3.3.3.3', 'eth0', count=1,
+                     interval=0, listen=0)
+    assert res['replies'] == []
