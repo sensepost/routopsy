@@ -138,3 +138,34 @@ def test_scan_no_reply_returns_empty(monkeypatch):
     hits = ipip.scan('172.31.31.2', ['10.20.20.1', '10.20.20.254'], 'eth0',
                      inner_src='172.31.31.66', timeout=0)
     assert hits == []
+
+
+# --- injection ---------------------------------------------------------------
+
+def test_build_icmp_inner_shape():
+    pkt, ident = ipip.build_icmp_inner('10.0.0.9', '10.20.20.11', seq=2)
+    assert pkt[IP].src == '10.0.0.9' and pkt[IP].dst == '10.20.20.11'
+    assert pkt[ICMP].type == 8 and pkt[ICMP].seq == 2 and pkt[ICMP].id == ident
+
+
+def test_inject_sends_count_encapsulated_packets(monkeypatch):
+    sent = []
+    monkeypatch.setattr(ipip, '_send', lambda pkt, iface, count=1: sent.append(pkt))
+    res = ipip.inject('172.31.31.2', '10.0.0.9', '10.20.20.11', 'eth0',
+                      count=4, interval=0, listen=0)
+    assert res['sent'] == 4 and len(sent) == 4
+    # every packet is IP-in-IP to the endpoint carrying our spoofed inner src/dst
+    for pkt in sent:
+        assert pkt[IP].dst == '172.31.31.2' and pkt[IP].proto == 4
+        inner = pkt[IP].payload
+        assert inner[IP].src == '10.0.0.9' and inner[IP].dst == '10.20.20.11'
+    # one ident for the whole run, sequence numbers increment
+    assert {pkt[IP].payload[ICMP].id for pkt in sent} == {res['ident']}
+    assert [pkt[IP].payload[ICMP].seq for pkt in sent] == [0, 1, 2, 3]
+
+
+def test_inject_no_listen_reports_no_replies(monkeypatch):
+    monkeypatch.setattr(ipip, '_send', lambda pkt, iface, count=1: None)
+    res = ipip.inject('1.1.1.1', '2.2.2.2', '3.3.3.3', 'eth0', count=1,
+                      interval=0, listen=0)
+    assert res['replies'] == []
