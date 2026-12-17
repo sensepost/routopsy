@@ -1,0 +1,115 @@
+# Routopsy 6in4 / SIT tunnel-injection practice lab (containerlab)
+#
+# Two sites joined by a 6in4 tunnel (RFC 4213, IP protocol 41) that carries IPv6
+# over an IPv4 underlay, running OSPFv3 across the tunnel -- the classic way IPv6
+# islands are stitched over an IPv4 core / through a tunnel broker. r2 is the
+# **vulnerable** endpoint: like the devices in CVE-2025-23018 (the IPv6-inner
+# member of CERT/CC VU#199397) it decapsulates *any* proto-41 packet addressed to
+# it and routes the inner IPv6 packet onward, without checking that the outer
+# source is its configured tunnel peer.
+#
+# The underlay is **dual-stack** on purpose: a 6in4 attacker needs an IPv6 source
+# the interior can route a reply back to (exactly what a real 6in4 broker already
+# provides). The attacker sits on the underlay (NOT the tunnel peer r1), wraps an
+# arbitrary inner IPv6 packet in an outer IPv4 header, sends it to r2, and has it
+# injected into the IPv6 site behind r2. This is the IPv6-inner sibling of the
+# IP-in-IP lab -- same flaw, inner IPv6 and ICMPv6. The routing follow-through
+# (IPv6 BGP/OSPFv3 over the decap) is deferred, so this lab covers scan + inject.
+#
+#   site A behind r1                           site B behind r2 (victim)
+#    hostA 2001:db8:10::11                       hostB 2001:db8:20::11
+#       |                                            |
+#      r1 (FRR) --- underlay 172.31.31.0/24 ----- r2 (FRR)
+#       |        dual-stack 2001:db8:31::/64          |
+#       |     6in4 tun0 2001:db8:ff::1 <-> ::2         |
+#       |            OSPFv3 over the tunnel            |
+#       +------------------- sw (L2) ------------------+
+#                             |
+#          attacker 172.31.31.66 / 2001:db8:31::66  (underlay, not the peer)
+#
+# Use ./deploy.sh (loads the sit kernel module + deploys) and ./destroy.sh.
+name: routopsysit
+
+topology:
+  nodes:
+    sw:
+      kind: linux
+      image: wbitt/network-multitool:latest
+      exec:
+        - ip link add br0 type bridge
+        - ip link set br0 up
+        - ip link set eth1 master br0
+        - ip link set eth2 master br0
+        - ip link set eth3 master br0
+        - ip link set eth1 up
+        - ip link set eth2 up
+        - ip link set eth3 up
+
+    r1:
+      kind: frr
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [ospf6d]
+      startup-config: r1/frr.conf
+      exec:
+        - ip addr add 172.31.31.1/24 dev eth1
+        - ip addr add 2001:db8:31::1/64 dev eth1
+        - ip link set eth1 up
+        - ip addr add 2001:db8:10::1/64 dev eth2
+        - ip link set eth2 up
+        - ip tunnel add tun0 mode sit local 172.31.31.1 remote 172.31.31.2 ttl 64
+        - ip addr add 2001:db8:ff::1/64 dev tun0
+        - ip link set tun0 up
+        - sysctl -w net.ipv6.conf.all.forwarding=1
+
+    r2:
+      kind: frr
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [ospf6d]
+      startup-config: r2/frr.conf
+      exec:
+        # Legitimate point-to-point 6in4 tunnel to r1 (carries OSPFv3).
+        - ip addr add 172.31.31.2/24 dev eth1
+        - ip addr add 2001:db8:31::2/64 dev eth1
+        - ip link set eth1 up
+        - ip addr add 2001:db8:20::1/64 dev eth2
+        - ip link set eth2 up
+        - ip tunnel add tun0 mode sit local 172.31.31.2 remote 172.31.31.1 ttl 64
+        - ip addr add 2001:db8:ff::2/64 dev tun0
+        - ip link set tun0 up
+        # The vulnerable bit: bring up the catch-all sit0 fallback so 6in4 from a
+        # NON-peer source (the attacker) is still decapsulated and routed inward.
+        - ip link set sit0 up
+        - sysctl -w net.ipv6.conf.all.forwarding=1
+
+    attacker:
+      kind: linux
+      image: routopsy:latest
+      entrypoint: sleep
+      cmd: infinity
+      exec:
+        - ip addr add 172.31.31.66/24 dev eth1
+        - ip addr add 2001:db8:31::66/64 dev eth1
+        - ip link set eth1 up
+
+    hostA:
+      kind: linux
+      image: wbitt/network-multitool:latest
+      exec:
+        - ip addr add 2001:db8:10::11/64 dev eth1
+        - ip link set eth1 up
+        - ip -6 route replace default via 2001:db8:10::1
+
+    hostB:
+      kind: linux
+      image: wbitt/network-multitool:latest
+      exec:
+        - ip addr add 2001:db8:20::11/64 dev eth1
+        - ip link set eth1 up
+        - ip -6 route replace default via 2001:db8:20::1
+
+  links:
+    - endpoints: ["r1:eth1", "sw:eth1"]        # underlay
+    - endpoints: ["r2:eth1", "sw:eth2"]        # underlay
+    - endpoints: ["attacker:eth1", "sw:eth3"]  # underlay (attacker foothold)
+    - endpoints: ["r1:eth2", "hostA:eth1"]     # site A
+    - endpoints: ["r2:eth2", "hostB:eth1"]     # site B
