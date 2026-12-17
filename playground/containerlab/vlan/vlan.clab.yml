@@ -1,0 +1,75 @@
+# Routopsy 802.1Q VLAN double-tag hopping lab (containerlab)
+#
+# Two VLAN-filtering Linux-bridge switches joined by an 802.1Q trunk whose native
+# VLAN is 1. The attacker sits on VLAN 1 (the native VLAN); a victim sits on
+# VLAN 20, which the attacker must not be able to reach. By double-tagging a frame
+# (outer = native VLAN 1, inner = VLAN 20), the attacker gets sw1 to pop the outer
+# tag on the native trunk and forward the still-VLAN-20-tagged frame to sw2, which
+# delivers it to the victim — a one-way hop across the segmentation boundary.
+#
+#   attacker 10.0.1.66  --[VLAN1]--  sw1 ==trunk(native 1, tagged 20)== sw2  --[VLAN20]--  victim 10.0.20.10
+#
+# Switches + attacker use the routopsy image (ships iproute2 `bridge` + scapy);
+# the victim uses network-multitool (tcpdump) to observe the hopped frames.
+# Use ./deploy.sh and ./destroy.sh.
+name: routopsyvlan
+
+topology:
+  nodes:
+    sw1:
+      kind: linux
+      image: routopsy:latest
+      entrypoint: sleep
+      cmd: infinity
+      exec:
+        - ip link add name br0 type bridge vlan_filtering 1
+        - ip link set eth1 master br0
+        - ip link set eth2 master br0
+        - ip link set eth1 up
+        - ip link set eth2 up
+        - ip link set br0 up
+        # eth1 = attacker port on the native VLAN 1 (accepts the outer tag=1).
+        - bridge vlan add dev eth1 vid 1 pvid untagged
+        # eth2 = trunk: native VLAN 1 egresses untagged (pops the outer tag),
+        # VLAN 20 is carried tagged.
+        - bridge vlan add dev eth2 vid 1 pvid untagged
+        - bridge vlan add dev eth2 vid 20
+
+    sw2:
+      kind: linux
+      image: routopsy:latest
+      entrypoint: sleep
+      cmd: infinity
+      exec:
+        - ip link add name br0 type bridge vlan_filtering 1
+        - ip link set eth1 master br0
+        - ip link set eth2 master br0
+        - ip link set eth1 up
+        - ip link set eth2 up
+        - ip link set br0 up
+        # eth1 = trunk from sw1 (native 1 + tagged 20).
+        - bridge vlan add dev eth1 vid 20
+        # eth2 = victim access port on VLAN 20 only.
+        - bridge vlan add dev eth2 vid 20 pvid untagged
+        - bridge vlan del dev eth2 vid 1
+
+    attacker:
+      kind: linux
+      image: routopsy:latest
+      entrypoint: sleep
+      cmd: infinity
+      exec:
+        - ip addr add 10.0.1.66/24 dev eth1
+        - ip link set eth1 up
+
+    victim:
+      kind: linux
+      image: wbitt/network-multitool:latest
+      exec:
+        - ip addr add 10.0.20.10/24 dev eth1
+        - ip link set eth1 up
+
+  links:
+    - endpoints: ["attacker:eth1", "sw1:eth1"]
+    - endpoints: ["sw1:eth2", "sw2:eth1"]   # the 802.1Q trunk
+    - endpoints: ["sw2:eth2", "victim:eth1"]
