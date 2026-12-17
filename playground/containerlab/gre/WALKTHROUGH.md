@@ -95,9 +95,45 @@ hostB — inside a segment the attacker cannot route to — logs
 `10.0.0.9 > 10.20.20.11: ICMP echo request`. Segmentation crossed with a crafted
 frame, sourced from a spoofed internal address.
 
-This is the access primitive the rest of the GRE track builds on: the next phase
-brings up a kernel GRE netdev so routopsy's `--scan`/`--attack` engine peers
-OSPF/BGP over the tunnel (`--gre-connect`).
+## Routing follow-through (`--gre-connect`)
+
+`inject` is scapy firing one-off packets. To let routopsy's **routing engine** act
+through the endpoint, `--gre-connect` gives the OS a real kernel GRE tunnel to it
+and routes an internal target through that interface. In this lab `r2` is a site
+gateway that also speaks **BGP on its internal side** (`10.20.20.1`, AS 65002) —
+a routing plane the attacker can reach *only* through the decap.
+
+```bash
+# Bring up a kernel GRE tunnel to r2 and route its internal BGP IP through it:
+sudo docker exec clab-routopsygre-attacker \
+  routopsy --gre-connect 172.31.31.2 --interface eth1 --gre-route 10.20.20.1/32
+# [+]ropgre0 is up routing 10.20.20.1/32
+```
+
+Now peer BGP over it with routopsy's engine (or any BGP speaker bound to your
+underlay address) — AS 65066, injecting `10.66.66.0/24`. The session's packets to
+`10.20.20.1` go GRE→r2 (decapsulated inward); r2's replies return to your underlay
+address un-encapsulated, which **TCP tolerates** (it matches on the 4-tuple, not
+the arrival interface). `r2` installs the injected route:
+
+```bash
+sudo docker exec clab-routopsygre-r2 vtysh -c 'show ip route 10.66.66.0/24'
+#   Known via "bgp", distance 20, ... Status: Installed
+#   * 172.31.31.66, via eth1
+```
+
+So an attacker with nothing but IP reachability to a vulnerable GRE endpoint has
+peered with an internal router it could never route to directly, and injected a
+route. Tear the tunnel down with:
+
+```bash
+sudo docker exec clab-routopsygre-attacker routopsy --gre-connect 172.31.31.2 --gre-disconnect
+```
+
+> **Why BGP, not OSPF.** The endpoint has no GRE tunnel back to the attacker, so
+> replies return un-encapsulated off the tunnel netdev. TCP-based BGP copes with
+> that; OSPF's interface-bound multicast adjacency does not form across the
+> asymmetric path.
 
 ```bash
 ./destroy.sh
