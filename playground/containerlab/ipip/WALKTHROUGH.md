@@ -143,7 +143,8 @@ sudo docker exec clab-routopsyipip-attacker routopsy --ipip-connect 172.31.31.2 
 ## Next phases
 
 6in4/SIT (IP protocol 41, inner IPv6, CVE-2025-23018) is the IPv6-inner member of
-the same family — a natural scan+inject follow-on.
+the same family — shipped as `--sit-scan` / `--sit-inject` with its own
+[`playground/containerlab/sit/`](../sit/) lab.
 
 ## Preconditions (why a real endpoint may resist)
 
