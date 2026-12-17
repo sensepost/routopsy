@@ -1,0 +1,140 @@
+from routopsy.protocols import ipip
+from scapy.all import IP, ICMP
+
+
+# --- encapsulation -----------------------------------------------------------
+
+def test_encapsulate_wraps_inner_in_outer_ip():
+    inner = IP(src='10.0.0.9', dst='10.20.20.11') / ICMP()
+    pkt = ipip.encapsulate('172.31.31.2', inner)
+    assert pkt[IP].dst == '172.31.31.2'              # outer -> endpoint
+    assert pkt[IP].proto == ipip.IPIP_PROTO == 4     # IP-in-IP
+    # the inner IP packet survives directly under the outer header (no shim)
+    inner_ip = pkt[IP].payload
+    assert inner_ip[IP].dst == '10.20.20.11'
+    assert inner_ip[IP].src == '10.0.0.9'
+
+
+def test_encapsulate_default_ttl():
+    pkt = ipip.encapsulate('1.1.1.1', IP(dst='2.2.2.2') / ICMP())
+    assert pkt[IP].ttl == 64
+
+
+def test_encapsulate_has_no_gre_header():
+    # IP-in-IP is bare: outer IP immediately followed by inner IP, no GRE.
+    pkt = ipip.encapsulate('1.1.1.1', IP(dst='2.2.2.2') / ICMP())
+    assert pkt[IP].payload.name == 'IP'
+
+
+# --- probe construction ------------------------------------------------------
+
+def test_build_icmp_probe_shape():
+    pkt, ident = ipip.build_icmp_probe('172.31.31.2', '172.31.31.66', '10.20.20.1')
+    assert pkt[IP].dst == '172.31.31.2'          # outer -> endpoint
+    assert pkt[IP].proto == 4
+    inner = pkt[IP].payload
+    assert inner[IP].src == '172.31.31.66'       # reply routes back to us
+    assert inner[IP].dst == '10.20.20.1'         # inner target behind endpoint
+    assert inner[ICMP].type == 8                 # echo request
+    assert inner[ICMP].id == ident               # ident is the one returned
+
+
+def test_build_icmp_probe_increments_seq():
+    pkt, _ = ipip.build_icmp_probe('1.1.1.1', '2.2.2.2', '3.3.3.3', seq=5)
+    assert pkt[IP].payload[ICMP].seq == 5
+
+
+# --- reply parsing -----------------------------------------------------------
+
+def _echo_reply(src, dst, ident):
+    return IP(src=src, dst=dst) / ICMP(type=0, id=ident, seq=0)
+
+
+def test_parse_echo_reply_matches_our_probe():
+    reply = _echo_reply('10.20.20.1', '172.31.31.66', 0x1234)
+    info = ipip.parse_echo_reply(reply, '172.31.31.66',
+                                 inner_dst='10.20.20.1', ident=0x1234)
+    assert info is not None
+    assert info['responder'] == '10.20.20.1'
+    assert info['id'] == 0x1234
+
+
+def test_parse_echo_reply_rejects_wrong_dest():
+    # reply addressed to someone other than our inner source
+    reply = _echo_reply('10.20.20.1', '9.9.9.9', 0x1234)
+    assert ipip.parse_echo_reply(reply, '172.31.31.66', ident=0x1234) is None
+
+
+def test_parse_echo_reply_rejects_echo_request():
+    # an echo *request* (type 8) is not a reply to our probe
+    req = IP(src='10.20.20.1', dst='172.31.31.66') / ICMP(type=8, id=0x1234)
+    assert ipip.parse_echo_reply(req, '172.31.31.66', ident=0x1234) is None
+
+
+def test_parse_echo_reply_rejects_wrong_ident():
+    reply = _echo_reply('10.20.20.1', '172.31.31.66', 0x0001)
+    assert ipip.parse_echo_reply(reply, '172.31.31.66', ident=0x9999) is None
+
+
+# --- inner target selection --------------------------------------------------
+
+def test_inner_probe_targets_picks_first_and_last():
+    assert ipip.inner_probe_targets('10.20.20.0/24') == ['10.20.20.1', '10.20.20.254']
+
+
+def test_inner_probe_targets_single_host():
+    assert ipip.inner_probe_targets('10.20.20.5/32') == ['10.20.20.5']
+
+
+# --- scan --------------------------------------------------------------------
+
+def test_scan_reports_hit_on_decapsulated_reply(monkeypatch):
+    # No real network: stub the send, and feed the sniffer a matching echo reply.
+    sent = []
+    monkeypatch.setattr(ipip, '_send', lambda pkt, iface, count=1: sent.append(pkt))
+
+    captured = {}
+
+    class _FakeSniffer:
+        def __init__(self, *a, **k):
+            pass
+
+        def start(self):
+            pass
+
+        def stop(self):
+            # one echo reply from the inner target back to our inner source
+            ident = sent[0][IP].payload[ICMP].id
+            return [_echo_reply('10.20.20.1', '172.31.31.66', ident)]
+
+    monkeypatch.setattr(ipip, 'AsyncSniffer', _FakeSniffer)
+    monkeypatch.setattr(ipip._time, 'sleep', lambda *_a, **_k: None)
+
+    hits = ipip.scan('172.31.31.2', ['10.20.20.1'], 'eth0',
+                     inner_src='172.31.31.66', timeout=0)
+    assert len(hits) == 1
+    assert hits[0]['responder'] == '10.20.20.1'
+    assert hits[0]['inner_target'] == '10.20.20.1'
+    # every probe was IP-in-IP to the endpoint
+    assert sent and sent[0][IP].dst == '172.31.31.2' and sent[0][IP].proto == 4
+
+
+def test_scan_no_reply_returns_empty(monkeypatch):
+    monkeypatch.setattr(ipip, '_send', lambda pkt, iface, count=1: None)
+
+    class _SilentSniffer:
+        def __init__(self, *a, **k):
+            pass
+
+        def start(self):
+            pass
+
+        def stop(self):
+            return []
+
+    monkeypatch.setattr(ipip, 'AsyncSniffer', _SilentSniffer)
+    monkeypatch.setattr(ipip._time, 'sleep', lambda *_a, **_k: None)
+
+    hits = ipip.scan('172.31.31.2', ['10.20.20.1', '10.20.20.254'], 'eth0',
+                     inner_src='172.31.31.66', timeout=0)
+    assert hits == []
