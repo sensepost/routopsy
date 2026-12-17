@@ -129,3 +129,72 @@ def test_inject_no_listen_reports_no_replies(monkeypatch):
     res = gre.inject('1.1.1.1', '2.2.2.2', '3.3.3.3', 'eth0', count=1,
                      interval=0, listen=0)
     assert res['replies'] == []
+
+
+# --- Phase 3: kernel GRE netdev plumbing -------------------------------------
+
+def test_build_gre_tunnel_commands_basic():
+    cmds = gre.build_gre_tunnel_commands('172.31.31.2', '172.31.31.66')
+    assert cmds[0] == ['ip', 'tunnel', 'add', 'ropgre0', 'mode', 'gre',
+                       'local', '172.31.31.66', 'remote', '172.31.31.2', 'ttl', '64']
+    assert cmds[1] == ['ip', 'link', 'set', 'ropgre0', 'up']
+    assert len(cmds) == 2  # no addr / routes
+
+
+def test_build_gre_tunnel_commands_key_addr_routes():
+    cmds = gre.build_gre_tunnel_commands(
+        '10.0.0.2', '10.0.0.66', inner_cidr='10.9.9.1/30', key=4242,
+        routes=['10.20.20.1/32', '10.20.20.0/24'], name='g1')
+    assert cmds[0] == ['ip', 'tunnel', 'add', 'g1', 'mode', 'gre',
+                       'local', '10.0.0.66', 'remote', '10.0.0.2', 'ttl', '64',
+                       'key', '4242']
+    assert ['ip', 'addr', 'add', '10.9.9.1/30', 'dev', 'g1'] in cmds
+    # routes pin the preferred source to our underlay IP so replies come back
+    assert ['ip', 'route', 'add', '10.20.20.1/32', 'dev', 'g1', 'src', '10.0.0.66'] in cmds
+    assert ['ip', 'route', 'add', '10.20.20.0/24', 'dev', 'g1', 'src', '10.0.0.66'] in cmds
+
+
+def test_build_gre_tunnel_commands_route_without_local_has_no_src():
+    cmds = gre.build_gre_tunnel_commands('1.1.1.1', '', routes=['9.9.9.9/32'])
+    assert ['ip', 'route', 'add', '9.9.9.9/32', 'dev', 'ropgre0'] in cmds
+
+
+def test_build_gre_teardown_command():
+    assert gre.build_gre_teardown_command() == ['ip', 'tunnel', 'del', 'ropgre0']
+    assert gre.build_gre_teardown_command('g1') == ['ip', 'tunnel', 'del', 'g1']
+
+
+def test_bring_up_gre_runs_commands_in_order():
+    ran = []
+    name = gre.bring_up_gre('172.31.31.2', 'eth1', local_underlay='172.31.31.66',
+                            inner_cidr='10.9.9.1/30', routes=['10.20.20.1/32'],
+                            runner=ran.append)
+    assert name == 'ropgre0'
+    assert ran[0][:4] == ['ip', 'tunnel', 'add', 'ropgre0']
+    assert ran[-1] == ['ip', 'route', 'add', '10.20.20.1/32', 'dev', 'ropgre0',
+                       'src', '172.31.31.66']
+
+
+def test_bring_up_gre_cleans_up_on_failure():
+    calls = []
+
+    def flaky(argv):
+        calls.append(argv)
+        if argv[:2] == ['ip', 'link']:   # fail on the "set up" step
+            raise RuntimeError('boom')
+
+    try:
+        gre.bring_up_gre('1.1.1.1', 'eth0', local_underlay='2.2.2.2', runner=flaky)
+    except RuntimeError:
+        pass
+    # a teardown was attempted after the failure
+    assert ['ip', 'tunnel', 'del', 'ropgre0'] in calls
+
+
+def test_tear_down_gre_true_false():
+    assert gre.tear_down_gre('g1', runner=lambda argv: None) is True
+
+    def boom(argv):
+        raise RuntimeError('nope')
+
+    assert gre.tear_down_gre('g1', runner=boom) is False

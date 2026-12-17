@@ -41,11 +41,10 @@ topology:
         - ip link set eth3 up
 
     r1:
-      kind: linux
+      kind: frr
       image: quay.io/frrouting/frr:containerlab-10.7.1
-      binds:
-        - r1/frr.conf:/etc/frr/frr.conf
-        - r1/daemons:/etc/frr/daemons
+      daemons: [ospfd]
+      startup-config: r1/frr.conf
       exec:
         - ip addr add 172.31.31.1/24 dev eth1
         - ip link set eth1 up
@@ -55,14 +54,12 @@ topology:
         - ip addr add 10.0.0.1/30 dev tun0
         - ip link set tun0 up
         - sysctl -w net.ipv4.ip_forward=1
-        - /usr/lib/frr/frrinit.sh start
 
     r2:
-      kind: linux
+      kind: frr
       image: quay.io/frrouting/frr:containerlab-10.7.1
-      binds:
-        - r2/frr.conf:/etc/frr/frr.conf
-        - r2/daemons:/etc/frr/daemons
+      daemons: [ospfd, bgpd]
+      startup-config: r2/frr.conf
       exec:
         # Legitimate point-to-point tunnel to r1 (carries OSPF).
         - ip addr add 172.31.31.2/24 dev eth1
@@ -81,7 +78,6 @@ topology:
         - sysctl -w net.ipv4.conf.default.rp_filter=0
         - sysctl -w net.ipv4.conf.eth1.rp_filter=0
         - sysctl -w net.ipv4.conf.gre0.rp_filter=0
-        - /usr/lib/frr/frrinit.sh start
 
     attacker:
       kind: linux
