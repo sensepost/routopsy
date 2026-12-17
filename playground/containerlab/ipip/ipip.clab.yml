@@ -60,7 +60,7 @@ topology:
     r2:
       kind: frr
       image: quay.io/frrouting/frr:containerlab-10.7.1
-      daemons: [ospfd]
+      daemons: [ospfd, bgpd]
       startup-config: r2/frr.conf
       exec:
         # Legitimate point-to-point tunnel to r1 (carries OSPF).
