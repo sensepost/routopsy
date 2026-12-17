@@ -12,7 +12,7 @@ routes or hijack the first hop and redirect victim traffic through the attacker.
 | DRP   | OSPFv2, EIGRP, RIP, BGP, IS-IS |
 | FHRP  | HSRP (v1 & v2), VRRP, GLBP |
 | Overlay | VXLAN (RFC 7348) |
-| L2 | LLDP recon (802.1AB), STP/RSTP root takeover (802.1D/802.1w), ARP MITM (RFC 826) |
+| L2 | LLDP recon (802.1AB), STP/RSTP root takeover (802.1D/802.1w), ARP MITM (RFC 826), VLAN double-tag hopping (802.1Q) |
 
 BGP targets are fingerprinted from their OPEN message; a session carried
 without a TCP-MD5 signature is reported as unauthenticated. The weaponised
@@ -124,6 +124,7 @@ used. Equivalently: `sudo .venv/bin/routopsy --interface <iface> …`.)
 | `--stp-scan` | Passive L2 recon: observe STP/RSTP BPDUs and report the current root bridge, every transmitting bridge, and whether we'd win the election. Self-contained; `--scan-timeout` (default 10s). |
 | `--stp-takeover` | L2 attack: become the STP root bridge by emitting superior BPDUs, then verify. **Disruptive.** `--stp-priority` (default 0), hold for `--scan-timeout` (default 30s), `--stp-rstp` for RSTP BPDUs. |
 | `--arp-mitm` | L2 attack: ARP-poison a `--arp-victim`<->`--arp-gateway` path to become on-path, forward transparently, and feed the intercepted conversation into the `--report`. Hold for `--scan-timeout` (default 30s); caches are restored on exit. `--arp-gateway` defaults to the host default gateway. |
+| `--vlan-hop` | L2 attack: 802.1Q double-tag hop. Inject a frame tagged outer=`--vlan-native` (trunk native VLAN, popped by the first switch) + inner=`--vlan-target` into a VLAN you can't reach. One-way. Payload = an ICMP probe (`--vlan-target-ip`) or a gratuitous ARP (`--vlan-arp-mac`); `--vlan-src-ip`, `--vlan-count`. |
 | `--scan` | Sniff for vulnerable routing/FHRP traffic and report targets. |
 | `--attack` | Launch the attack against discovered targets. |
 | `--protocol {ospf,eigrp,rip,bgp,isis,vrrp,hsrp,glbp} [...]` | Restrict scan/attack to these protocols. |
@@ -293,6 +294,35 @@ sudo -E uv run routopsy --interface eth0 --protocol glbp --scan --attack --targe
 # Clean up afterwards
 sudo -E uv run routopsy --interface eth0 --clean
 ```
+
+## VLAN hopping (802.1Q double-tagging)
+
+An 802.1Q trunk carries its **native VLAN** untagged, so a switch pops one tag
+when forwarding a native-VLAN frame onto the trunk. `--vlan-hop` abuses that: it
+sends a frame with **two** tags — outer = the native VLAN (the first switch pops
+it), inner = a target VLAN — so the frame lands in a VLAN the attacker was never
+supposed to reach. Segmentation broken with a crafted frame.
+
+It is **one-way** (the inner tag only survives the first hop, and replies have no
+tagged path back), so it *injects* rather than opening a session — an ICMP probe,
+or a gratuitous ARP to poison a cache in a VLAN you can't route to.
+
+```bash
+# Hop an ICMP echo from the native VLAN into VLAN 20:
+sudo -E uv run routopsy --vlan-hop --interface eth0 --vlan-native 1 --vlan-target 20 \
+                        --vlan-target-ip 10.0.20.10 --vlan-src-ip 10.0.20.66
+
+# Or inject a gratuitous ARP to poison a VLAN-20 host's cache from outside it:
+sudo -E uv run routopsy --vlan-hop --interface eth0 --vlan-native 1 --vlan-target 20 \
+                        --vlan-src-ip 10.0.20.1 --vlan-arp-mac 02:11:22:33:44:55
+```
+
+Preconditions: you must sit on the trunk's **native VLAN**, and the inner VLAN
+must be trunked to the target switch. Setting the native VLAN to an unused,
+tagged ID defeats the attack.
+
+> **Breaks segmentation.** Only on networks you are authorised to test. Practise
+> against [`../playground/containerlab/vlan`](../playground/containerlab/vlan).
 
 ## Practice lab
 
