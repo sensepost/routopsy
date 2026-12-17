@@ -97,15 +97,53 @@ hostB — inside a segment the attacker cannot route to — logs
 `10.0.0.9 > 10.20.20.11: ICMP echo request`. Segmentation crossed with a crafted
 frame, sourced from a spoofed internal address.
 
+## Routing follow-through (`--ipip-connect`)
+
+`inject` is scapy firing one-off packets. To let routopsy's **routing engine** act
+through the endpoint, `--ipip-connect` gives the OS a real kernel IP-in-IP tunnel to
+it and routes an internal target through that interface. In this lab `r2` is a site
+gateway that also speaks **BGP on its internal side** (`10.20.20.1`, AS 65002) — a
+routing plane the attacker can reach *only* through the decap.
+
+```bash
+# Bring up a kernel IP-in-IP tunnel to r2 and route its internal BGP IP through it:
+sudo docker exec clab-routopsyipip-attacker \
+  routopsy --ipip-connect 172.31.31.2 --interface eth1 --ipip-route 10.20.20.1/32
+# [+]ropipip0 is up routing 10.20.20.1/32
+```
+
+Now peer BGP over it with routopsy's engine (or any BGP speaker bound to your
+underlay address) — AS 65066, injecting `10.66.66.0/24`. The session's packets to
+`10.20.20.1` go IP-in-IP→r2 (decapsulated inward); r2's replies return to your
+underlay address un-encapsulated, which **TCP tolerates** (it matches on the
+4-tuple, not the arrival interface). `r2` installs the injected route:
+
+```bash
+sudo docker exec clab-routopsyipip-r2 vtysh -c 'show ip route 10.66.66.0/24'
+#   Known via "bgp", distance 20, ... Status: Installed
+#   * 172.31.31.66, via eth1
+```
+
+So an attacker with nothing but IP reachability to a vulnerable IP-in-IP endpoint has
+peered with an internal router it could never route to directly, and injected a
+route. Tear the tunnel down with:
+
+```bash
+sudo docker exec clab-routopsyipip-attacker routopsy --ipip-connect 172.31.31.2 --ipip-disconnect
+```
+
+> **Why BGP, not OSPF.** The endpoint has no tunnel back to the attacker, so replies
+> return un-encapsulated off the tunnel netdev. TCP-based BGP copes with that; OSPF's
+> interface-bound multicast adjacency does not form across the asymmetric path.
+
 ```bash
 ./destroy.sh
 ```
 
 ## Next phases
 
-The routing follow-through (a kernel IP-in-IP netdev so routopsy's BGP engine peers
-over the decap) lands next, mirroring `--gre-connect`. 6in4/SIT (IP protocol 41,
-inner IPv6, CVE-2025-23018) is the IPv6-inner member of the same family.
+6in4/SIT (IP protocol 41, inner IPv6, CVE-2025-23018) is the IPv6-inner member of
+the same family — a natural scan+inject follow-on.
 
 ## Preconditions (why a real endpoint may resist)
 
