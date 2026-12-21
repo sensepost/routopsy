@@ -30,7 +30,7 @@ a later phase -- it is an IPv6 control-plane lift on top of this scan+inject bas
 
 from scapy.all import (
     IP, IPv6, ICMPv6EchoRequest, ICMPv6EchoReply,
-    AsyncSniffer, conf, get_if_addr6, L3RawSocket,
+    AsyncSniffer, conf, get_if_addr, get_if_addr6, L3RawSocket,
 )
 
 try:
@@ -40,6 +40,7 @@ except Exception:  # pragma: no cover - older scapy layouts
 
 import ipaddress
 import random
+import subprocess
 import time as _time
 
 import sys
@@ -270,3 +271,113 @@ def inject(target_ip, inner_src, inner_dst, iface, count=3, interval=0.3,
                 replies.append({'responder': info['responder'], 'seq': info['seq']})
 
     return {'sent': sent, 'ident': ident, 'replies': replies}
+
+
+# ---------------------------------------------------------------------------
+# Phase 3 -- routing follow-through (kernel 6in4/SIT netdev)
+#
+# inject() is scapy sending one-shot packets. To let routopsy's existing routing
+# engine (FRR) peer *over* the vulnerable endpoint, give the OS a real kernel
+# 6in4 tunnel to it and route the internal IPv6 target(s) through that interface.
+# Then IPv6 BGP speaks over it with no engine changes -- the 6in4 analogue of
+# --ipip-connect and --gre-connect.
+#
+# The outer header is still IPv4 (proto 41, local<->remote underlay v4); the
+# inner packets the engine sends are IPv6. The key difference from --ipip-connect
+# is the source we pin on the inner route: the endpoint has no tunnel back to us,
+# so a reachable internal speaker's replies return to our **underlay IPv6**
+# address UN-encapsulated (off the tunnel netdev). We therefore pin the inner
+# route's preferred source to our underlay IPv6 -- the same dual-stack return
+# path the scan/inject rely on. TCP-based BGP tolerates the asymmetry (the
+# session matches on the 4-tuple regardless of arrival interface); interface-bound
+# OSPFv3 multicast is not expected to adjacency across it. So this is a BGP
+# follow-through, exactly as in the GRE/IP-in-IP tracks ("BGP yes, OSPF no").
+# ---------------------------------------------------------------------------
+
+SIT_IFNAME_DEFAULT = 'ropsit0'
+
+
+def sit_interface_name(name=None):
+    """Netdev name for the kernel 6in4 tunnel (default 'ropsit0', <=15 chars)."""
+    return name or SIT_IFNAME_DEFAULT
+
+
+def build_sit_tunnel_commands(endpoint, local_underlay, local_underlay6=None,
+                              inner_cidr=None, routes=None, name=None, ttl=64):
+    """Build the ``ip`` argv lists that bring up a kernel 6in4 tunnel to ``endpoint``.
+
+    Returns a list of command argv lists (no shell), in order:
+      1. ip tunnel add <name> mode sit local <local_underlay> remote <endpoint>
+         ttl <ttl>
+      2. ip link set <name> up
+      3. ip -6 addr add <inner_cidr> dev <name>          (only if inner_cidr given)
+      4. ip -6 route add <route> dev <name> [src <local_underlay6>]  (per route)
+
+    ``local_underlay`` is our underlay **IPv4** (the outer source); ``endpoint`` is
+    the vulnerable endpoint's underlay IPv4 (outer destination). ``routes`` are
+    internal **IPv6** destinations (e.g. a BGP peer /128) to steer through the
+    tunnel so routopsy's engine reaches them via the decap. ``local_underlay6`` is
+    our underlay IPv6, pinned as the route's preferred source so the internal
+    peer's replies return to an address the endpoint can route back to.
+    Pure/string-only for unit testing.
+    """
+    name = sit_interface_name(name)
+    add = ['ip', 'tunnel', 'add', name, 'mode', 'sit',
+           'local', str(local_underlay), 'remote', str(endpoint), 'ttl', str(int(ttl))]
+    cmds = [add, ['ip', 'link', 'set', name, 'up']]
+    if inner_cidr:
+        cmds.append(['ip', '-6', 'addr', 'add', str(inner_cidr), 'dev', name])
+    for route in (routes or []):
+        argv = ['ip', '-6', 'route', 'add', str(route), 'dev', name]
+        if local_underlay6:
+            argv += ['src', str(local_underlay6)]
+        cmds.append(argv)
+    return cmds
+
+
+def build_sit_teardown_command(name=None):
+    """Build the ``ip tunnel del`` argv list that removes the kernel 6in4 netdev."""
+    return ['ip', 'tunnel', 'del', sit_interface_name(name)]
+
+
+def bring_up_sit(endpoint, dev, inner_cidr=None, routes=None, name=None,
+                 local_underlay=None, local_underlay6=None, runner=None):
+    """Create + bring up a kernel 6in4 tunnel to ``endpoint``. Returns its name.
+
+    ``local_underlay`` (IPv4) defaults to ``dev``'s IPv4 address; ``local_underlay6``
+    defaults to a global IPv6 on ``dev`` (used to pin the inner route's source).
+    Shells out to iproute2 (must run as root). ``runner`` is an injectable
+    callable(argv) -> None for tests; defaults to ``subprocess.check_call``. Cleans
+    up a half-created interface on failure.
+    """
+    name = sit_interface_name(name)
+    if local_underlay is None:
+        local_underlay = get_if_addr(dev)
+    if local_underlay6 is None:
+        local_underlay6 = _default_inner_src(dev)
+    if runner is None:
+        runner = lambda argv: subprocess.check_call(argv)
+    cmds = build_sit_tunnel_commands(endpoint, local_underlay,
+                                     local_underlay6=local_underlay6,
+                                     inner_cidr=inner_cidr, routes=routes, name=name)
+    try:
+        for argv in cmds:
+            runner(argv)
+    except Exception:
+        try:
+            runner(build_sit_teardown_command(name))
+        except Exception:
+            pass
+        raise
+    return name
+
+
+def tear_down_sit(name=None, runner=None):
+    """Delete the kernel 6in4 netdev by name. Returns True on success, else False."""
+    if runner is None:
+        runner = lambda argv: subprocess.check_call(argv)
+    try:
+        runner(build_sit_teardown_command(name))
+        return True
+    except Exception:
+        return False
