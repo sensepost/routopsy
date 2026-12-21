@@ -124,7 +124,7 @@ installs the injected route:
 ```bash
 sudo docker exec clab-routopsysit-r2 vtysh -c 'show ipv6 route 2001:db8:66::/64'
 #   Known via "bgp", distance 20, ... Status: Installed
-#   * fe80::..., via eth1   (next-hop the attacker)
+#   * 2001:db8:31::66, via eth1   (next-hop = the attacker's underlay IPv6)
 ```
 
 Tear the tunnel down with:
