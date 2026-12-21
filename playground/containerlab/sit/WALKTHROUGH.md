@@ -99,18 +99,49 @@ hostB — inside a segment the attacker cannot route to — logs
 `2001:db8:10::11 > 2001:db8:20::11: ICMP6 echo request`. Segmentation crossed with a
 crafted frame, sourced from a spoofed internal IPv6.
 
+## Routing follow-through (`--sit-connect`)
+
+`inject` is scapy firing one-off packets. To let routopsy's **routing engine** act
+through the endpoint, `--sit-connect` gives the OS a real kernel 6in4 tunnel to it
+and routes an internal IPv6 target through that interface. In this lab `r2` also
+speaks **BGP on its internal IPv6 side** (`2001:db8:20::1`, AS 65002) — a routing
+plane the attacker can reach *only* through the decap.
+
+```bash
+# Bring up a kernel 6in4 tunnel to r2 and route its internal BGP IPv6 through it:
+sudo docker exec clab-routopsysit-attacker \
+  routopsy --sit-connect 172.31.31.2 --interface eth1 --sit-route 2001:db8:20::1/128
+# [+]ropsit0 is up routing 2001:db8:20::1/128
+```
+
+Now peer **IPv6 BGP** over it (AS 65066), injecting `2001:db8:66::/64`. The session's
+packets to `2001:db8:20::1` go 6in4→r2 (decapsulated inward); r2's replies return to
+your **underlay IPv6** un-encapsulated — which **TCP tolerates** (it matches on the
+4-tuple, not the arrival interface). The inner route's source is pinned to your
+underlay IPv6 (`2001:db8:31::66`) so those replies have somewhere to land. `r2`
+installs the injected route:
+
+```bash
+sudo docker exec clab-routopsysit-r2 vtysh -c 'show ipv6 route 2001:db8:66::/64'
+#   Known via "bgp", distance 20, ... Status: Installed
+#   * 2001:db8:31::66, via eth1   (next-hop = the attacker's underlay IPv6)
+```
+
+Tear the tunnel down with:
+
+```bash
+sudo docker exec clab-routopsysit-attacker routopsy --sit-connect 172.31.31.2 --sit-disconnect
+```
+
+> **Why BGP, not OSPFv3.** The endpoint has no tunnel back to the attacker, so
+> replies return un-encapsulated off the tunnel netdev. TCP-based BGP copes with
+> that; OSPFv3's interface-bound multicast adjacency does not form across the
+> asymmetric path — the same "BGP yes, OSPF no" outcome as the GRE and IP-in-IP
+> tracks.
+
 ```bash
 ./destroy.sh
 ```
-
-## Next phase — routing follow-through
-
-The IPv6 routing follow-through (a kernel `sit` netdev so routopsy's engine peers
-**IPv6 BGP / OSPFv3** over the decap, the 6in4 analogue of `--ipip-connect`) is a
-later phase — it is an IPv6 control-plane lift on top of this scan + inject base.
-The same return-path asymmetry will apply: the endpoint has no tunnel back, so
-replies return un-encapsulated and TCP-based (MP-)BGP tolerates it where
-interface-bound OSPFv3 will not.
 
 ## Preconditions (why a real endpoint may resist)
 

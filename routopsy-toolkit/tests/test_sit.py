@@ -175,3 +175,76 @@ def test_inject_no_listen_reports_no_replies(monkeypatch):
     res = sit.inject('172.31.31.2', '2001:db8:31::66', '2001:db8:20::11', 'eth0',
                      count=1, interval=0, listen=0)
     assert res['replies'] == []
+
+
+# --- Phase 3: kernel 6in4/SIT netdev plumbing --------------------------------
+
+def test_build_sit_tunnel_commands_basic():
+    cmds = sit.build_sit_tunnel_commands('172.31.31.2', '172.31.31.66')
+    assert cmds[0] == ['ip', 'tunnel', 'add', 'ropsit0', 'mode', 'sit',
+                       'local', '172.31.31.66', 'remote', '172.31.31.2', 'ttl', '64']
+    assert cmds[1] == ['ip', 'link', 'set', 'ropsit0', 'up']
+    assert len(cmds) == 2  # no addr / routes
+
+
+def test_build_sit_tunnel_commands_addr_routes_use_ipv6_and_src_pin():
+    cmds = sit.build_sit_tunnel_commands(
+        '172.31.31.2', '172.31.31.66', local_underlay6='2001:db8:31::66',
+        inner_cidr='2001:db8:ff::66/64',
+        routes=['2001:db8:20::1/128', '2001:db8:20::/64'], name='s1')
+    assert cmds[0][:6] == ['ip', 'tunnel', 'add', 's1', 'mode', 'sit']
+    # IPv6 address + routes go through `ip -6`
+    assert ['ip', '-6', 'addr', 'add', '2001:db8:ff::66/64', 'dev', 's1'] in cmds
+    # the inner route source is pinned to our underlay IPv6
+    assert ['ip', '-6', 'route', 'add', '2001:db8:20::1/128', 'dev', 's1',
+            'src', '2001:db8:31::66'] in cmds
+    assert ['ip', '-6', 'route', 'add', '2001:db8:20::/64', 'dev', 's1',
+            'src', '2001:db8:31::66'] in cmds
+
+
+def test_build_sit_tunnel_commands_route_without_underlay6_has_no_src():
+    cmds = sit.build_sit_tunnel_commands('1.1.1.1', '2.2.2.2',
+                                         routes=['2001:db8:20::1/128'])
+    assert ['ip', '-6', 'route', 'add', '2001:db8:20::1/128', 'dev', 'ropsit0'] in cmds
+
+
+def test_build_sit_teardown_command():
+    assert sit.build_sit_teardown_command() == ['ip', 'tunnel', 'del', 'ropsit0']
+    assert sit.build_sit_teardown_command('s1') == ['ip', 'tunnel', 'del', 's1']
+
+
+def test_bring_up_sit_runs_commands_in_order():
+    ran = []
+    name = sit.bring_up_sit('172.31.31.2', 'eth1', local_underlay='172.31.31.66',
+                            local_underlay6='2001:db8:31::66',
+                            inner_cidr='2001:db8:ff::66/64',
+                            routes=['2001:db8:20::1/128'], runner=ran.append)
+    assert name == 'ropsit0'
+    assert ran[0][:6] == ['ip', 'tunnel', 'add', 'ropsit0', 'mode', 'sit']
+    assert ran[-1] == ['ip', '-6', 'route', 'add', '2001:db8:20::1/128', 'dev',
+                       'ropsit0', 'src', '2001:db8:31::66']
+
+
+def test_bring_up_sit_cleans_up_on_failure():
+    calls = []
+
+    def flaky(argv):
+        calls.append(argv)
+        if argv[:2] == ['ip', 'link']:   # fail on the "set up" step
+            raise RuntimeError('boom')
+
+    try:
+        sit.bring_up_sit('1.1.1.1', 'eth0', local_underlay='2.2.2.2',
+                         local_underlay6='2001:db8:31::66', runner=flaky)
+    except RuntimeError:
+        pass
+    assert ['ip', 'tunnel', 'del', 'ropsit0'] in calls
+
+
+def test_tear_down_sit_true_false():
+    assert sit.tear_down_sit('s1', runner=lambda argv: None) is True
+
+    def boom(argv):
+        raise RuntimeError('nope')
+
+    assert sit.tear_down_sit('s1', runner=boom) is False
