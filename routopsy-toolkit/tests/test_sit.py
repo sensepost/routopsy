@@ -248,3 +248,29 @@ def test_tear_down_sit_true_false():
         raise RuntimeError('nope')
 
     assert sit.tear_down_sit('s1', runner=boom) is False
+
+
+# --- outer-source spoofing (defeat tunnel-source validation) -----------------
+
+def test_encapsulate_spoofs_outer_src():
+    pkt = sit.encapsulate('172.31.31.2',
+                          IPv6(dst='2001:db8::2') / ICMPv6EchoRequest(),
+                          outer_src='172.31.31.99')
+    assert pkt[IP].src == '172.31.31.99'            # outer (IPv4) source forged
+    assert pkt[IP].dst == '172.31.31.2' and pkt[IP].proto == sit.SIT_PROTO
+
+
+def test_build_icmpv6_probe_spoofs_outer_src():
+    pkt, _ = sit.build_icmpv6_probe('172.31.31.2', '2001:db8:31::66',
+                                    '2001:db8:20::1', outer_src='172.31.31.99')
+    assert pkt[IP].src == '172.31.31.99'            # outer src = peer
+    assert pkt[IPv6].src == '2001:db8:31::66'       # inner IPv6 src still ours
+
+
+def test_inject_spoofs_outer_src(monkeypatch):
+    sent = []
+    monkeypatch.setattr(sit, '_send', lambda pkt, iface, count=1: sent.append(pkt))
+    sit.inject('172.31.31.2', '2001:db8:31::66', '2001:db8:20::11', 'eth0',
+               count=2, interval=0, listen=0, outer_src='172.31.31.99')
+    assert sent and all(p[IP].src == '172.31.31.99' for p in sent)
+    assert all(p[IPv6].src == '2001:db8:31::66' for p in sent)

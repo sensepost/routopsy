@@ -198,3 +198,28 @@ def test_tear_down_gre_true_false():
         raise RuntimeError('nope')
 
     assert gre.tear_down_gre('g1', runner=boom) is False
+
+
+# --- outer-source spoofing (defeat tunnel-source validation) -----------------
+
+def test_encapsulate_spoofs_outer_src():
+    pkt = gre.encapsulate('172.31.31.2', IP(dst='2.2.2.2') / ICMP(),
+                          outer_src='172.31.31.99')
+    assert pkt[IP].src == '172.31.31.99'            # outer source forged
+    assert pkt[IP].dst == '172.31.31.2' and pkt.haslayer(GRE)
+
+
+def test_build_icmp_probe_spoofs_outer_src():
+    pkt, _ = gre.build_icmp_probe('172.31.31.2', '172.31.31.66', '10.20.20.1',
+                                  outer_src='172.31.31.99')
+    assert pkt[IP].src == '172.31.31.99'                 # outer src = peer
+    assert pkt[GRE].payload[IP].src == '172.31.31.66'    # inner src still ours
+
+
+def test_inject_spoofs_outer_src(monkeypatch):
+    sent = []
+    monkeypatch.setattr(gre, '_send', lambda pkt, iface, count=1: sent.append(pkt))
+    gre.inject('172.31.31.2', '172.31.31.66', '10.20.20.11', 'eth0', count=2,
+               interval=0, listen=0, outer_src='172.31.31.99')
+    assert sent and all(p[IP].src == '172.31.31.99' for p in sent)
+    assert all(p[GRE].payload[IP].src == '172.31.31.66' for p in sent)
