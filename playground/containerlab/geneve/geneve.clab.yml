@@ -1,0 +1,86 @@
+# Routopsy GENEVE overlay practice lab (containerlab)
+#
+# A flood-and-learn GENEVE overlay (NO EVPN / no control plane for the tunnel):
+# two endpoints stretch an L2 segment (VNI 5000) across an IP underlay on
+# udp/6081, and run **OSPF over that overlay** -- the "site-to-site overlay with
+# a routing protocol riding it" pattern, exactly as the VXLAN lab but using
+# GENEVE (RFC 8926), the encap NSX-T / OVN and AWS Gateway Load Balancer use. A
+# client sits behind r1 and a "DC" host behind r2; their traffic crosses the
+# overlay via the OSPF route.
+#
+# This is the scenario the GENEVE track attacks: a rogue endpoint that FDB-
+# poisons its way onto the VNI-5000 segment can then join this OSPF adjacency
+# and inject a more-specific to steal the DC traffic. Phase 0 just stands it up
+# and proves the overlay + FDB learning + OSPF adjacency + end-to-end reach.
+#
+# Use ./deploy.sh (loads the geneve module, deploys) and ./destroy.sh.
+#
+#   client 192.168.10.0/24         DC/ESXi 192.168.20.0/24
+#     host1 .11                          host2 .11
+#        |                                   |
+#       r1 (endpoint) == underlay 172.31.31.0/30 == r2 (endpoint)
+#        |          GENEVE VNI 5000 (UDP 6081)      |
+#        +----- overlay L2 10.123.123.0/24 ---------+
+#                 r1 .1  <--- OSPF --->  r2 .2
+#
+# NB: a Linux GENEVE netdev is point-to-point (a single `remote`) and is not
+# bound to an underlay `dev`; the kernel routes to the remote via the host
+# table. The host kernel must provide the `geneve` module (deploy.sh loads it).
+name: routopsygeneve
+
+topology:
+  nodes:
+    r1:
+      kind: frr
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [ospfd]
+      startup-config: r1/frr.conf
+      exec:
+        - ip addr add 172.31.31.1/30 dev eth1
+        - ip link set eth1 up
+        - ip addr add 192.168.10.1/24 dev eth2
+        - ip link set eth2 up
+        - ip link add br-ovl type bridge
+        - ip link add geneve100 type geneve id 5000 remote 172.31.31.2 dstport 6081
+        - ip link set geneve100 master br-ovl
+        - ip link set geneve100 up
+        - ip link set br-ovl up
+        - ip addr add 10.123.123.1/24 dev br-ovl
+
+    r2:
+      kind: frr
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [ospfd]
+      startup-config: r2/frr.conf
+      exec:
+        - ip addr add 172.31.31.2/30 dev eth1
+        - ip link set eth1 up
+        - ip addr add 192.168.20.1/24 dev eth2
+        - ip link set eth2 up
+        - ip link add br-ovl type bridge
+        - ip link add geneve100 type geneve id 5000 remote 172.31.31.1 dstport 6081
+        - ip link set geneve100 master br-ovl
+        - ip link set geneve100 up
+        - ip link set br-ovl up
+        - ip addr add 10.123.123.2/24 dev br-ovl
+
+    host1:
+      kind: linux
+      image: praqma/network-multitool:latest
+      exec:
+        - ip addr add 192.168.10.11/24 dev eth1
+        - ip link set eth1 up
+        - ip route replace default via 192.168.10.1
+
+    host2:
+      kind: linux
+      image: praqma/network-multitool:latest
+      exec:
+        - ip addr add 192.168.20.11/24 dev eth1
+        - ip link set eth1 up
+        - ip route replace default via 192.168.20.1
+
+  links:
+    - endpoints: ["r1:eth1", "r2:eth1"]      # underlay (GENEVE transport)
+    - endpoints: ["r1:eth2", "host1:eth1"]   # client segment
+    - endpoints: ["r2:eth2", "host2:eth1"]   # DC/ESXi segment
