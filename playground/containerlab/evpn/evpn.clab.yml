@@ -18,12 +18,14 @@
 #              host1 .11        host2 .12
 #            `-------- L2 VNI 10100: 10.100.100.0/24 --------'
 #
-# Phase 0 stands up the CLEAN fabric and proves the EVPN control plane:
-# BGP l2vpn evpn Established leaf<->spine, Type-2/Type-3 routes exchanged,
-# VNI 10100 learned, and host1 <-> host2 reachability across the EVPN overlay.
-# The `attacker` node is wired into the underlay but left inert here; later
-# phases turn it into a rogue VTEP that advertises a Type-2 for a victim MAC
-# (the control-plane analogue of the vxlan/ FDB poison).
+# The clean fabric proves the EVPN control plane: BGP l2vpn evpn Established
+# leaf<->spine, Type-2/Type-3 routes exchanged, VNI 10100 learned, host1 <->
+# host2 reachable across the overlay. The `attacker` node is a rogue vantage on
+# the underlay: `routopsy --evpn-hijack` peers the spine RR from here (the spine
+# accepts a dynamic, unauthenticated peer -- the attack premise) and advertises
+# a Type-2 for a victim MAC pointing at itself, so every VTEP installs
+# victim-MAC -> attacker (the control-plane analogue of the vxlan/ FDB poison).
+# See WALKTHROUGH.md for the clean-fabric checks and the hijack run.
 #
 # Use ./deploy.sh (modprobe vxlan, deploy) and ./destroy.sh.
 name: routopsyevpn
@@ -79,9 +81,9 @@ topology:
         - ip link set br10 up
 
     attacker:
-      # Rogue-VTEP vantage point: wired into the underlay, inert in Phase 0.
-      # Later phases peer EVPN with the spine RR from this netns and advertise
-      # a Type-2 route for a victim MAC. multitool keeps it lightweight.
+      # Rogue-VTEP vantage point on the underlay. `routopsy --evpn-hijack` runs
+      # from this netns, peers EVPN with the spine RR and advertises a Type-2
+      # route for a victim MAC. multitool keeps it lightweight.
       kind: linux
       image: praqma/network-multitool:latest
       exec:
