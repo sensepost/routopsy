@@ -30,6 +30,7 @@ MODULES = [
     "routopsy.protocols.vlan",
     "routopsy.protocols.gre",
     "routopsy.protocols.geneve",
+    "routopsy.protocols.evpn",
     "routopsy.protocols.ospf_packet",
     "routopsy.protocols.eigrp_packet",
     "routopsy.protocols.rip_packet",
