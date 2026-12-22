@@ -1241,6 +1241,73 @@ def run_geneve_connect(interface, target, vni_spec, port, local_ip, disconnect):
           '--geneve-vni {} --geneve-disconnect'.format(ifname, target, vni))
 
 
+def run_evpn_scan(peer, local_as, local_ip, router_id, timeout):
+    """Self-contained BGP EVPN recon: peer a fabric (receive-only) and map the overlay.
+
+    VXLAN's EVPN control plane (RFC 7432) advertises MAC/IP reachability over
+    MP-BGP. Peering it -- at a route-reflector or an accepting leaf -- and
+    listening hands you the whole overlay: Type-2 (MAC/IP) routes reveal each
+    host MAC, its IP, its VNI and the VTEP behind it; Type-3 (IMET) routes
+    enumerate the VTEPs. Advertises nothing; this is the recon a Type-2 MAC
+    hijack builds on.
+    """
+    from routopsy.protocols import evpn
+
+    print(Fore.YELLOW + Style.BRIGHT +
+          '[-]EVPN recon: peering {} as AS {} (router-id {}), listening {:.0f}s'.format(
+              peer, local_as, router_id or local_ip or '0.0.0.1', timeout))
+    print(Fore.YELLOW + Style.BRIGHT +
+          '[-]Receive-only: Routopsy advertises no routes.')
+
+    def _progress(kind, obj):
+        if kind == 'established':
+            print(Fore.GREEN + Style.BRIGHT + '[+]EVPN session established')
+
+    try:
+        result = evpn.scan(peer, local_as, local_ip, router_id=router_id,
+                           listen=timeout, progress=_progress)
+    except OSError as exc:
+        print(Fore.RED + Style.BRIGHT +
+              '[-]Could not peer {}: {}'.format(peer, exc))
+        print(Fore.YELLOW + Style.BRIGHT +
+              '[-]The target must accept a BGP session from you (reachable TCP/179, '
+              'matching AS, and an RR/leaf configured to peer). This is the same '
+              'unauthenticated-adjacency premise as the DRP attacks.')
+        return
+
+    if not result['established']:
+        print(Fore.YELLOW + Style.BRIGHT +
+              '[-]Session did not establish (no KEEPALIVE seen). Check the AS '
+              '(--evpn-asn), source address (--evpn-local-ip) and that the peer '
+              'accepts the session.')
+        return
+
+    overlay = result['overlay']
+    if not overlay['vteps'] and not overlay['macs']:
+        print(Fore.YELLOW + Style.BRIGHT +
+              '[-]Peered, but no EVPN routes received in the window. The fabric may '
+              'be idle, or the peer did not reflect routes to us (not an RR client).')
+        return
+
+    print(Fore.GREEN + Style.BRIGHT + '\n[+]Overlay map:')
+    print(Fore.GREEN + Style.BRIGHT + '[+]VNIs: {}'.format(
+        ', '.join(str(v) for v in overlay['vnis']) or '(none)'))
+    print(Fore.GREEN + Style.BRIGHT + '[+]VTEPs: {}'.format(
+        ', '.join(overlay['vteps']) or '(none)'))
+    if overlay['imet']:
+        print(Fore.GREEN + Style.BRIGHT + '[+]VTEPs advertising multicast (Type-3):')
+        for e in overlay['imet']:
+            print('    {}  rd {}'.format(e['vtep'], e['rd']))
+    if overlay['macs']:
+        print(Fore.GREEN + Style.BRIGHT + '[+]Hosts learned (Type-2 MAC/IP):')
+        for m in overlay['macs']:
+            print('    {}  ip {:<24}  vni {}  behind VTEP {}  (rd {})'.format(
+                m['mac'], m['ip'] or '-', m['vni'], m['vtep'], m['rd']))
+    print(Fore.YELLOW + Style.BRIGHT +
+          '\n[-]Each host MAC above can be hijacked by advertising a Type-2 route '
+          'for it pointing at your own VTEP.')
+
+
 def _collect_speakers(visibility):
     """Populate the report's discovered-speaker list from the scan results."""
     for p in vulnerable_ospf_packets:
@@ -1651,6 +1718,10 @@ def cli():
     parser.add_argument('--geneve-connect', required=False, metavar='ENDPOINT_IP', help='GENEVE routing follow-through (Phase 3): create a kernel GENEVE netdev joined to the victim VNI (remote = this endpoint), giving the host a real interface on the overlay so the normal --scan/--attack engine can peer OSPF/BGP over it. Needs a single --geneve-vni and root. Bare metal only. Pair with --geneve-local-ip; remove with --geneve-disconnect.')
     parser.add_argument('--geneve-local-ip', required=False, metavar='CIDR', help='Overlay IP to assign to the kernel GENEVE netdev for --geneve-connect, e.g. 10.123.123.66/24.')
     parser.add_argument('--geneve-disconnect', required=False, action='store_true', help='Tear down the kernel GENEVE netdev created by --geneve-connect (uses --geneve-vni to derive the interface name).')
+    parser.add_argument('--evpn-scan', required=False, metavar='PEER_IP', help='EVPN control-plane recon (self-contained): peer a VXLAN fabric\'s BGP EVPN (RFC 7432) receive-only and map the overlay. Type-2 (MAC/IP) routes reveal each host MAC/IP, its VNI and the VTEP behind it; Type-3 (IMET) routes enumerate the VTEPs. Point it at a route-reflector or a leaf that will peer you (TCP/179). Needs --evpn-asn; advertises nothing. The recon a Type-2 MAC hijack builds on.')
+    parser.add_argument('--evpn-asn', required=False, type=int, metavar='ASN', help='Local AS to present in the EVPN session for --evpn-scan. For an iBGP fabric this must match the fabric AS (the peer rejects a mismatched remote-as).')
+    parser.add_argument('--evpn-local-ip', required=False, metavar='IP', help='Source address to bind the EVPN session for --evpn-scan (and default BGP router-id). Must be an address the peer will accept the session from.')
+    parser.add_argument('--evpn-router-id', required=False, metavar='IP', help='BGP router-id for --evpn-scan (defaults to --evpn-local-ip).')
     parser.add_argument('--gre-scan', required=False, metavar='ENDPOINT_IP', help='GRE recon (self-contained): test whether a GRE tunnel endpoint decapsulates unvalidated GRE and routes the inner packet inward (CVE-2024-7595). Sends a GRE-wrapped ICMP echo whose inner source is ours and watches for the reply to return un-encapsulated. Needs --interface. Pair with --gre-inner-target or --gre-overlay.')
     parser.add_argument('--gre-overlay', required=False, metavar='CIDR', help='Network expected behind the GRE endpoint (e.g. 10.20.20.0/24); Routopsy probes the likely hosts in it (.1/.254) as inner targets for --gre-scan.')
     parser.add_argument('--gre-inner-target', required=False, metavar='IP', help='A single internal IP to probe as the inner destination for --gre-scan (e.g. the endpoint\'s inside interface or a host behind it). Overrides --gre-overlay.')
@@ -1952,6 +2023,17 @@ def cli():
             g_connect_port = _geneve.GENEVE_DEFAULT_PORT
         run_geneve_connect(args.interface, args.geneve_connect, args.geneve_vni,
                            g_connect_port, args.geneve_local_ip, args.geneve_disconnect)
+        sys.exit(0)
+
+    # --evpn-scan is self-contained BGP EVPN recon over TCP/179 (no --interface
+    # needed; it peers an L3 address). Handle and exit.
+    if args.evpn_scan:
+        if not args.evpn_asn:
+            print('--evpn-scan needs --evpn-asn (the AS to present; match the fabric AS for iBGP).')
+            sys.exit(1)
+        run_evpn_scan(args.evpn_scan, args.evpn_asn, args.evpn_local_ip,
+                      args.evpn_router_id,
+                      float(args.scan_timeout) if args.scan_timeout else 20.0)
         sys.exit(0)
 
     # --lldp-scan is a self-contained passive L2 recon mode: listen for LLDP
