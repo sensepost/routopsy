@@ -1,0 +1,112 @@
+# Routopsy EVPN-VXLAN practice lab (containerlab)
+#
+# A VXLAN overlay with a **BGP EVPN control plane** (RFC 7432) -- the difference
+# from the flood-and-learn vxlan/ lab. Instead of learning {MAC -> VTEP} from the
+# data plane, the VTEPs advertise MAC reachability as **EVPN Type-2 (MAC/IP)**
+# routes over MP-BGP (AFI 25 L2VPN / SAFI 70 EVPN), reflected by a spine acting
+# as an iBGP route-reflector.
+#
+#   leaf-spine fabric, AS 65000 iBGP, OSPF underlay for loopback reachability
+#
+#                         spine (RR, lo 10.0.0.254)
+#                        /        |         \
+#          172.31.0.0/30 |  172.31.0.4/30  | 172.31.0.8/30
+#                      /          |          \
+#              leaf1 (VTEP      leaf2 (VTEP     attacker
+#              lo 10.0.0.1)     lo 10.0.0.2)   (rogue VTEP,
+#                 |                |            inert in Phase 0)
+#              host1 .11        host2 .12
+#            `-------- L2 VNI 10100: 10.100.100.0/24 --------'
+#
+# Phase 0 stands up the CLEAN fabric and proves the EVPN control plane:
+# BGP l2vpn evpn Established leaf<->spine, Type-2/Type-3 routes exchanged,
+# VNI 10100 learned, and host1 <-> host2 reachability across the EVPN overlay.
+# The `attacker` node is wired into the underlay but left inert here; later
+# phases turn it into a rogue VTEP that advertises a Type-2 for a victim MAC
+# (the control-plane analogue of the vxlan/ FDB poison).
+#
+# Use ./deploy.sh (modprobe vxlan, deploy) and ./destroy.sh.
+name: routopsyevpn
+
+topology:
+  nodes:
+    spine:
+      kind: frr
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [bgpd, ospfd]
+      startup-config: spine/frr.conf
+      exec:
+        - ip addr add 10.0.0.254/32 dev lo
+        - ip addr add 172.31.0.1/30 dev eth1
+        - ip link set eth1 up
+        - ip addr add 172.31.0.5/30 dev eth2
+        - ip link set eth2 up
+        - ip addr add 172.31.0.9/30 dev eth3
+        - ip link set eth3 up
+
+    leaf1:
+      kind: frr
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [bgpd, ospfd]
+      startup-config: leaf1/frr.conf
+      exec:
+        - ip addr add 10.0.0.1/32 dev lo
+        - ip addr add 172.31.0.2/30 dev eth1
+        - ip link set eth1 up
+        - ip link add br10 type bridge
+        - ip link set eth2 master br10
+        - ip link set eth2 up
+        - ip link add vxlan10100 type vxlan id 10100 local 10.0.0.1 dstport 4789 nolearning
+        - ip link set vxlan10100 master br10
+        - ip link set vxlan10100 up
+        - ip link set br10 up
+
+    leaf2:
+      kind: frr
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [bgpd, ospfd]
+      startup-config: leaf2/frr.conf
+      exec:
+        - ip addr add 10.0.0.2/32 dev lo
+        - ip addr add 172.31.0.6/30 dev eth1
+        - ip link set eth1 up
+        - ip link add br10 type bridge
+        - ip link set eth2 master br10
+        - ip link set eth2 up
+        - ip link add vxlan10100 type vxlan id 10100 local 10.0.0.2 dstport 4789 nolearning
+        - ip link set vxlan10100 master br10
+        - ip link set vxlan10100 up
+        - ip link set br10 up
+
+    attacker:
+      # Rogue-VTEP vantage point: wired into the underlay, inert in Phase 0.
+      # Later phases peer EVPN with the spine RR from this netns and advertise
+      # a Type-2 route for a victim MAC. multitool keeps it lightweight.
+      kind: linux
+      image: praqma/network-multitool:latest
+      exec:
+        - ip addr add 10.0.0.66/32 dev lo
+        - ip addr add 172.31.0.10/30 dev eth1
+        - ip link set eth1 up
+        - ip route replace 10.0.0.0/24 via 172.31.0.9
+
+    host1:
+      kind: linux
+      image: praqma/network-multitool:latest
+      exec:
+        - ip addr add 10.100.100.11/24 dev eth1
+        - ip link set eth1 up
+
+    host2:
+      kind: linux
+      image: praqma/network-multitool:latest
+      exec:
+        - ip addr add 10.100.100.12/24 dev eth1
+        - ip link set eth1 up
+
+  links:
+    - endpoints: ["spine:eth1", "leaf1:eth1"]       # underlay
+    - endpoints: ["spine:eth2", "leaf2:eth1"]        # underlay
+    - endpoints: ["spine:eth3", "attacker:eth1"]     # underlay (rogue vantage)
+    - endpoints: ["leaf1:eth2", "host1:eth1"]        # access port (into br10)
+    - endpoints: ["leaf2:eth2", "host2:eth1"]        # access port (into br10)
