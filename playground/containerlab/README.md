@@ -23,8 +23,23 @@ position an attacker has on a real LAN.
 | [`vlan/`](vlan) | VLAN hopping (L2) | Two VLAN-filtering bridge switches on an 802.1Q trunk (native VLAN 1) + an attacker on VLAN 1 and a victim on VLAN 20; Routopsy double-tags a frame into VLAN 20 with `--vlan-hop`. |
 | [`gre/`](gre) | GRE tunnel injection (Overlay) | Two FRR sites joined by a GRE tunnel (OSPF over it) + an attacker on the underlay that is not the peer; r2 decapsulates unvalidated GRE (CVE-2024-7595), so Routopsy injects into the far site and `--gre-scan` proves it. |
 | [`auth-cracking/`](auth-cracking) | OSPF / RIP / IS-IS / BGP | Five routers speaking **authenticated** (keyed-MD5 / HMAC / TCP-MD5) routing, to practise offline key recovery with `main.py --crack`. |
+| [`range/`](range) | **the big lab** | One enterprise-shaped topology (~19 nodes) stitching five zones together — campus L2+FHRP, an OSPF/BGP core, an EVPN-VXLAN DC fabric, a GRE/SD-WAN edge, and a k8s/CNI BGP corner — so you can roam and attack each from one lab. |
 
 Each lab has a `WALKTHROUGH.md` with the full attack, step by step.
+
+## The big lab (`range/`)
+
+The per-protocol labs above each prove one technique in isolation. The
+[`range/`](range) lab composes as many of them as possible into a single
+realistic network, so you can practise moving between zones. It has two attacker
+vantages, because Routopsy has two execution models: the scapy / raw-socket
+attacks (STP, VLAN-hop, GRE inject, EVPN hijack, every `--*-scan`) run from an
+in-topology `attacker` container, while the dockerised-engine attacks (DRP route
+injection, BGP service hijack, FHRP VIP takeover) run from the Docker host over
+the host bridges `deploy.sh` creates — exactly as the `ospf/`, `bgp/` and `vrrp/`
+labs do. See [`range/WALKTHROUGH.md`](range/WALKTHROUGH.md) for the per-zone
+attacks and `sudo containerlab graph -t range/routopsy-range.clab.yml` for a
+browser view of the topology.
 
 The Docker Compose FHRP lab under [`../FHRP`](../FHRP) (keepalived master/backup)
 remains as an alternative for VRRP without containerlab.
