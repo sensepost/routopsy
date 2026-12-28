@@ -1,0 +1,315 @@
+# Routopsy range -- the "big lab": one enterprise-shaped topology that stands up
+# as many of the Routopsy tracks as possible at once, so you can roam it and
+# attack each zone from a single foothold. It stitches together the patterns the
+# per-protocol labs each prove on their own:
+#
+#   Zone        What it runs                         Routopsy tracks
+#   ---------   ----------------------------------   ------------------------------
+#   Campus/L2   two VLAN-filtering STP bridges, a     --stp-takeover, --vlan-hop,
+#               VRRP gateway, user hosts             --protocol vrrp (FHRP)
+#   Core (DRP)  core1/core2 FRR, OSPF + iBGP         --protocol ospf | bgp (scan/inject)
+#   DC fabric   leaf-spine EVPN-VXLAN (RR spine)     --vxlan-scan, --evpn-scan, --evpn-hijack
+#   WAN/SD-WAN  two edges over a GRE tunnel, OSPF;   --gre-scan/--gre-inject/--gre-connect
+#               branch-edge decaps unvalidated GRE   (VU#199397 / CVE-2024-7595)
+#   k8s/cloud   a ToR + a Calico-ASN node (MetalLB   --protocol bgp (CNI classify +
+#               stand-in) advertising a service VIP  more-specific hijack)
+#
+#   scapy / raw-socket vantage: attacker container        engine vantage: the Docker host
+#    eth1 campus ...... eth3 dc-underlay ... eth4 wan       clabrangecore        clabrangek8s
+#       |                   |                    |          (host 10.10.10.254)  (host 10.50.50.254)
+#  [acc-sw==dist-sw]    [spine RR]           [wan-sw]          core1  core2         k8s-tor
+#   VRRP gw1, users     leaf1  leaf2      wan-edge  branch     OSPF + iBGP 64500    k8s-node
+#   user20 on VLAN20    (VTEPs, EVPN)     GRE tunnel, OSPF                          (AS 64512)
+#                       dc-host1/2        branch-host         service VIP 10.96.10.0/24
+#
+# TWO vantages, because Routopsy has two execution models. The `attacker`
+# container drives the scapy / raw-socket attacks (STP, VLAN-hop, GRE inject,
+# EVPN hijack, every --*-scan). The dockerised-engine attacks (DRP route
+# injection, BGP service hijack, FHRP VIP takeover) deploy virtual routers via
+# Docker, so they run from the Docker host over the host bridges clabrangecore /
+# clabrangek8s that deploy.sh creates -- exactly as the ospf/, bgp/ and vrrp/
+# labs do. Every adjacency here is UNAUTHENTICATED (the premise the whole toolkit
+# relies on). Deploy with ./deploy.sh, tear down with ./destroy.sh, and see
+# WALKTHROUGH.md for the per-zone attacks.
+#
+# Resource note: ~19 nodes + 2 host bridges. Comfortable on a workstation;
+# validated on a Raspberry Pi 4 -- give the fabric ~60-90s to converge. To
+# practise a single track in isolation, the per-protocol labs are lighter.
+name: routopsyrange
+
+topology:
+  nodes:
+
+    # ---- attacker: one foothold, one interface per zone ---------------------
+    attacker:
+      kind: linux
+      image: routopsy:latest
+      entrypoint: sleep
+      cmd: infinity
+      # Vantage for the scapy / raw-socket attacks (STP, VLAN-hop, GRE inject,
+      # EVPN hijack, and every --*-scan). The dockerised-engine attacks
+      # (DRP route injection, BGP service hijack, FHRP VIP takeover) can't run
+      # from inside a container -- they deploy virtual routers via Docker -- so
+      # those are driven from the Docker host over the core/k8s host bridges
+      # (see deploy.sh), exactly as the per-protocol ospf/bgp/vrrp labs do.
+      exec:
+        - ip addr add 10.70.70.66/24 dev eth1          # campus (native VLAN 1)
+        - ip link set eth1 up
+        - ip addr add 172.31.0.10/30 dev eth3          # DC underlay (rogue VTEP vantage)
+        - ip link set eth3 up
+        - ip addr add 10.200.0.66/32 dev lo            # rogue VTEP loopback
+        - ip route replace 10.200.0.0/24 via 172.31.0.9
+        - ip addr add 172.31.31.66/24 dev eth4         # WAN underlay (not the tunnel peer)
+        - ip link set eth4 up
+
+    # ===================== Zone: Campus / L2 + FHRP ==========================
+    # acc-sw + dist-sw: VLAN-filtering Linux bridges running STP over an 802.1Q
+    # trunk (native VLAN 1, VLAN 20 tagged). dist-sw is the lower-priority root.
+    acc-sw:
+      kind: linux
+      image: routopsy:latest
+      entrypoint: sleep
+      cmd: infinity
+      exec:
+        - ip link add name br0 type bridge vlan_filtering 1
+        - ip link set br0 type bridge stp_state 1 priority 32768
+        - ip link set eth1 master br0
+        - ip link set eth2 master br0
+        - ip link set eth3 master br0
+        - ip link set eth4 master br0
+        - ip link set eth1 up
+        - ip link set eth2 up
+        - ip link set eth3 up
+        - ip link set eth4 up
+        - ip link set br0 up
+        - bridge vlan add dev eth1 vid 1 pvid untagged   # attacker, native VLAN 1
+        - bridge vlan add dev eth3 vid 1 pvid untagged   # VRRP gateway
+        - bridge vlan add dev eth4 vid 1 pvid untagged   # VRRP victim
+        - bridge vlan add dev eth2 vid 1 pvid untagged   # trunk: native 1 egresses untagged
+        - bridge vlan add dev eth2 vid 20                # trunk: VLAN 20 tagged
+
+    dist-sw:
+      kind: linux
+      image: routopsy:latest
+      entrypoint: sleep
+      cmd: infinity
+      exec:
+        - ip link add name br0 type bridge vlan_filtering 1
+        - ip link set br0 type bridge stp_state 1 priority 28672   # root bridge
+        - ip link set eth1 master br0
+        - ip link set eth2 master br0
+        - ip link set eth1 up
+        - ip link set eth2 up
+        - ip link set br0 up
+        - bridge vlan add dev eth1 vid 1 pvid untagged   # trunk from acc-sw
+        - bridge vlan add dev eth1 vid 20
+        - bridge vlan add dev eth2 vid 20 pvid untagged  # user20 access port, VLAN 20
+        - bridge vlan del dev eth2 vid 1
+
+    gw1:
+      # VRRP master (scapy speaker -- arm64-safe, no keepalived image needed; the
+      # dedicated vrrp/ lab uses real keepalived). Group 51, prio 150, no auth ->
+      # exactly the condition Routopsy flags and takes over.
+      kind: linux
+      image: routopsy:latest
+      binds:
+        - gw1/vrrp_master.py:/vrrp_master.py:ro
+      entrypoint: sh
+      # Wait for containerlab to attach eth1 before addressing it (avoids a
+      # start-up race), then emit VRRP adverts.
+      cmd: -c "until ip link show eth1 >/dev/null 2>&1; do sleep 0.3; done; ip addr add 10.70.70.2/24 dev eth1; ip link set eth1 up; /app/.venv/bin/python /vrrp_master.py"
+
+    user-vrrp:
+      kind: linux
+      image: praqma/network-multitool:latest
+      exec:
+        - ip addr add 10.70.70.60/24 dev eth1
+        - ip link set eth1 up
+        - ip route replace default via 10.70.70.100   # defaults through the VRRP VIP
+
+    user20:
+      kind: linux
+      image: praqma/network-multitool:latest
+      exec:
+        - ip addr add 10.0.20.10/24 dev eth1          # VLAN 20 victim (target of the hop)
+        - ip link set eth1 up
+
+    # ===================== Zone: Routing core (DRP) ==========================
+    # Host bridge: the Docker host sits on this segment and drives Routopsy's
+    # FRR engine (--protocol ospf|bgp --inject/--hijack) against core1/core2,
+    # and sees the iBGP it needs to fingerprint. deploy.sh creates the bridge
+    # and gives the host 10.10.10.254.
+    clabrangecore:
+      kind: bridge
+
+    core1:
+      kind: frr
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [ospfd, bgpd]
+      startup-config: core1/frr.conf
+    core2:
+      kind: frr
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [ospfd, bgpd]
+      startup-config: core2/frr.conf
+
+    # ===================== Zone: DC fabric (EVPN-VXLAN) ======================
+    spine:
+      kind: frr
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [bgpd, ospfd]
+      startup-config: spine/frr.conf
+      exec:
+        - ip addr add 10.200.0.254/32 dev lo
+        - ip addr add 172.31.0.1/30 dev eth1
+        - ip link set eth1 up
+        - ip addr add 172.31.0.5/30 dev eth2
+        - ip link set eth2 up
+        - ip addr add 172.31.0.9/30 dev eth3
+        - ip link set eth3 up
+    leaf1:
+      kind: frr
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [bgpd, ospfd]
+      startup-config: leaf1/frr.conf
+      exec:
+        - ip addr add 10.200.0.1/32 dev lo
+        - ip addr add 172.31.0.2/30 dev eth1
+        - ip link set eth1 up
+        - ip link add br10 type bridge
+        - ip link set eth2 master br10
+        - ip link set eth2 up
+        - ip link add vxlan10100 type vxlan id 10100 local 10.200.0.1 dstport 4789 nolearning
+        - ip link set vxlan10100 master br10
+        - ip link set vxlan10100 up
+        - ip link set br10 up
+    leaf2:
+      kind: frr
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [bgpd, ospfd]
+      startup-config: leaf2/frr.conf
+      exec:
+        - ip addr add 10.200.0.2/32 dev lo
+        - ip addr add 172.31.0.6/30 dev eth1
+        - ip link set eth1 up
+        - ip link add br10 type bridge
+        - ip link set eth2 master br10
+        - ip link set eth2 up
+        - ip link add vxlan10100 type vxlan id 10100 local 10.200.0.2 dstport 4789 nolearning
+        - ip link set vxlan10100 master br10
+        - ip link set vxlan10100 up
+        - ip link set br10 up
+    dc-host1:
+      kind: linux
+      image: praqma/network-multitool:latest
+      exec:
+        - ip addr add 10.100.100.11/24 dev eth1
+        - ip link set eth1 up
+    dc-host2:
+      kind: linux
+      image: praqma/network-multitool:latest
+      exec:
+        - ip addr add 10.100.100.12/24 dev eth1
+        - ip link set eth1 up
+
+    # ===================== Zone: WAN / SD-WAN (GRE) ==========================
+    wan-sw:
+      kind: linux
+      image: praqma/network-multitool:latest
+      exec:
+        - ip link add br0 type bridge
+        - ip link set br0 up
+        - ip link set eth1 master br0
+        - ip link set eth2 master br0
+        - ip link set eth3 master br0
+        - ip link set eth1 up
+        - ip link set eth2 up
+        - ip link set eth3 up
+    wan-edge:
+      kind: frr
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [ospfd]
+      startup-config: wan-edge/frr.conf
+      exec:
+        - ip addr add 172.31.31.1/24 dev eth1
+        - ip link set eth1 up
+        - ip tunnel add tun0 mode gre local 172.31.31.1 remote 172.31.31.2 ttl 64
+        - ip addr add 10.0.30.1/30 dev tun0
+        - ip link set tun0 up
+        - sysctl -w net.ipv4.ip_forward=1
+    branch-edge:
+      # The vulnerable endpoint: decapsulates GRE from ANY source (not just its
+      # tunnel peer) and routes the inner packet into site B (VU#199397).
+      kind: frr
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [ospfd, bgpd]
+      startup-config: branch-edge/frr.conf
+      exec:
+        - ip addr add 172.31.31.2/24 dev eth1
+        - ip link set eth1 up
+        - ip addr add 10.30.20.1/24 dev eth2
+        - ip link set eth2 up
+        - ip tunnel add tun0 mode gre local 172.31.31.2 remote 172.31.31.1 ttl 64
+        - ip addr add 10.0.30.2/30 dev tun0
+        - ip link set tun0 up
+        - ip link set gre0 up
+        - sysctl -w net.ipv4.ip_forward=1
+        - sysctl -w net.ipv4.conf.all.rp_filter=0
+        - sysctl -w net.ipv4.conf.default.rp_filter=0
+        - sysctl -w net.ipv4.conf.eth1.rp_filter=0
+        - sysctl -w net.ipv4.conf.gre0.rp_filter=0
+    branch-host:
+      kind: linux
+      image: praqma/network-multitool:latest
+      exec:
+        - ip addr add 10.30.20.11/24 dev eth1
+        - ip link set eth1 up
+        - ip route replace default via 10.30.20.1
+
+    # ===================== Zone: k8s / cloud (CNI BGP) =======================
+    # Host bridge, same rationale as the core: the host drives Routopsy's BGP
+    # engine (--protocol bgp --hijack) against the ToR and sees the CNI node's
+    # OPEN to classify it. deploy.sh gives the host 10.50.50.254.
+    clabrangek8s:
+      kind: bridge
+    k8s-tor:
+      # Top-of-rack that peers the cluster node AND accepts a dynamic,
+      # unauthenticated peer on the segment (the attack premise) -- so Routopsy
+      # can open a session and inject a more-specific of the service prefix.
+      kind: frr
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [bgpd]
+      startup-config: k8s-tor/frr.conf
+    k8s-node:
+      # MetalLB/Calico stand-in: a BGP speaker on Calico's default ASN (64512)
+      # advertising a LoadBalancer/service prefix. Routopsy's BGP scan flags the
+      # private/Calico ASN as a likely cluster node.
+      kind: frr
+      image: quay.io/frrouting/frr:containerlab-10.7.1
+      daemons: [bgpd]
+      startup-config: k8s-node/frr.conf
+
+  links:
+    # campus
+    - endpoints: ["attacker:eth1", "acc-sw:eth1"]
+    - endpoints: ["acc-sw:eth2", "dist-sw:eth1"]        # 802.1Q trunk (STP runs here)
+    - endpoints: ["gw1:eth1", "acc-sw:eth3"]
+    - endpoints: ["user-vrrp:eth1", "acc-sw:eth4"]
+    - endpoints: ["user20:eth1", "dist-sw:eth2"]
+    # core (host bridge: host runs the FRR engine attacks over clabrangecore)
+    - endpoints: ["core1:eth1", "clabrangecore:core1"]
+    - endpoints: ["core2:eth1", "clabrangecore:core2"]
+    # dc fabric
+    - endpoints: ["spine:eth1", "leaf1:eth1"]
+    - endpoints: ["spine:eth2", "leaf2:eth1"]
+    - endpoints: ["spine:eth3", "attacker:eth3"]
+    - endpoints: ["leaf1:eth2", "dc-host1:eth1"]
+    - endpoints: ["leaf2:eth2", "dc-host2:eth1"]
+    # wan / sd-wan
+    - endpoints: ["wan-edge:eth1", "wan-sw:eth1"]
+    - endpoints: ["branch-edge:eth1", "wan-sw:eth2"]
+    - endpoints: ["attacker:eth4", "wan-sw:eth3"]
+    - endpoints: ["branch-edge:eth2", "branch-host:eth1"]
+    # k8s / cloud (host bridge: host runs the BGP engine attack over clabrangek8s)
+    - endpoints: ["k8s-tor:eth1", "clabrangek8s:tor"]
+    - endpoints: ["k8s-node:eth1", "clabrangek8s:node"]
