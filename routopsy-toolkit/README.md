@@ -156,7 +156,8 @@ the key. `--crack` recovers that key offline: it captures the authenticated
 packets (live on `--interface`, or from `--pcap`), recomputes each protocol's
 keyed digest for every word in `--wordlist`, and prints the ones it recovers.
 Feed a recovered key back into the matching attack with `--password` to inject
-into the session the scanner had to skip.
+into the session the scanner had to skip. For an OSPF speaker using MD5,
+`--scan` prints a hint pointing here.
 
 | Protocol | Authentication | Construction |
 |----------|----------------|--------------|
