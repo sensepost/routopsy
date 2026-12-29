@@ -135,6 +135,7 @@ def start_scan():
         vulnerable = True
         if v_packet.authtype == 2:
             print(Fore.CYAN + Style.BRIGHT + '[+]Detected a vulnerable OSPF configuration for {} but crypto authentication is being used'.format(v_packet.source_ip))
+            print(Fore.YELLOW + Style.BRIGHT + '    [-]Recover the key with: --crack --interface {} --wordlist <file> (or --john <file> to export the hash)'.format(user_var.interface))
         else:
             print(Fore.CYAN + Style.BRIGHT + '[+]Detected a vulnerable OSPF configuration for {}'.format(v_packet.source_ip))
 

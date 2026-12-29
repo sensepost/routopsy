@@ -11,8 +11,6 @@ from routopsy.state import vulnerable_vrrp_packets
 from routopsy.state import vulnerable_bgp_packets
 from routopsy.state import vulnerable_isis_packets
 
-import time
-
 import colorama
 from colorama import Fore, Back, Style
 colorama.init(autoreset=True)
@@ -211,30 +209,3 @@ def build_and_run_container_vrrp():
         else:
             print('Created container {}, but something happened and it wont run.'.format(container.name))
             print('Logs from Docker:\n{}'.format(get_client().containers.get(vrrp.docker_container_name).logs))
-
-
-def run_ettercap_container_once():
-
-    docker_name = 'etter'
-    volumes = {'/tmp/': {'bind': '/stuff/', 'mode': 'rw'}}
-    # volumes = {user_var.path: {'bind': '/stuff/', 'mode': 'rw'}}
-
-    container = get_client().containers.run('mrecco/ettercap', "-Tqr /stuff/ospf_auth.pcap",
-                                      name=docker_name, cap_add=['NET_ADMIN', 'SYS_ADMIN'], detach=True,
-                                      volumes=volumes)
-
-    time.sleep(1)
-    output = container.logs()
-    outfile = open("/tmp/etter_hashes.txt", "w")
-    # outfile = open('{}/etter_hashes.txt'.format(user_var.path), 'w')
-
-    for line in output.strip().decode().splitlines():
-        outfile.write(line)
-        outfile.write('\n')
-
-    outfile.close()
-    container.stop()
-    container.remove()
-
-
-

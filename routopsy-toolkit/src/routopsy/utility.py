@@ -238,17 +238,5 @@ def compare_routing_tables(cidr, gateway, cidr2, gateway2):
                                                                                if x not in cidr_gateway_combo]]
 
 
-def extract_hashes_from_ettercap_output():
-
-    pattern = re.compile("OSPF-.*")
-
-    # TODO could be a different path here
-
-    for i, line in enumerate(open('/tmp/etter_hashes.txt')):
-    # for i, line in enumerate(open('{}/etter_hashes.txt'.format(user_var.path))):
-        for match in re.finditer(pattern, line):
-            print(match.group())
-
-
 def get_interface_netmask(interface):
     return get_ip_netmask_from_interface(interface)

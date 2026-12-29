@@ -14,8 +14,6 @@ from routopsy import protocol_parser
 from routopsy.state import user_var
 from routopsy import utility
 
-from routopsy import docker_wrapper
-
 def detect_if_vulnerable(packet):
     if packet[OSPF_Hdr].type == 1 and packet[OSPF_Hdr].authtype == 0:
         #print("Unauthenticated OSPF Detected")
@@ -39,15 +37,7 @@ def detect_if_vulnerable(packet):
         return True
 
     elif packet[OSPF_Hdr].authtype == 2:
-
-        # TODO put this somewhere more sensible
-
-        wrpcap('/tmp/ospf_auth.pcap', packet)
-
-        # wrpcap('{}/ospf_auth.pcap'.format(user_var.path), packet)
-
-        docker_wrapper.run_ettercap_container_once()
-        utility.extract_hashes_from_ettercap_output()
+        # Cryptographic auth: still reported. Recovering the key is --crack's job.
         return True
     else:
         return False
